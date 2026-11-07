@@ -1,0 +1,39 @@
+name: compile
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board:
+          - esp32
+          - uno
+          - mega
+          - leonardo
+          - pico
+          - esp8266
+          - samd
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PlatformIO
+        run: |
+          pip install --upgrade platformio
+          pio --version
+      - name: Install arduino-cli
+        uses: arduino/setup-arduino-cli@v2
+      - name: Compile matrix (PlatformIO + arduino-cli)
+        shell: bash
+        run: |
+          bash tests/compile_all.sh
+        env:
+          MATRIX_BOARD: ${{ matrix.board }}

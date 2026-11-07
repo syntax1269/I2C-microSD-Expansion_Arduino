@@ -1,0 +1,6 @@
+.pio/
+.pioenvs/
+build/
+*.hex
+*.elf
+.direnv
