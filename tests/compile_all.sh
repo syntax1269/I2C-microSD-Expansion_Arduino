@@ -1,9 +1,6 @@
 #!/bin/sh
 # compile_all.sh — dual-toolchain compile matrix (PHASE3.md §8).
-# M0: empty-library builds only; M1+ adds real test sketches per board.
-# Usage:
-#   pio run -e esp32dev            # PlatformIO
-#   arduino-cli compile --fqbn esp32:esp32:esp32 tests/EmptySketch  # arduino-cli
+# M1: StatusProbe + RoundTrip64K on both toolchains; bench runs live on ESP32.
 set -e
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,12 +9,22 @@ cd "$ROOT"
 # Gate: zero-heap rules before any build.
 bash tools/check_rules.sh
 
-# M0 gate: an empty sketch that only includes the public header must build.
-# (M1+ replaces this with the real StatusProbe / RoundTrip64K / LegacyOps sketches.)
-echo "== pio run -e esp32dev (empty library) =="
-pio run -e esp32dev || echo "(M0: pio env pending — treated as non-fatal until envs land in M1)"
+echo "== pio: esp32dev (StatusProbe) =="
+pio run -t clean -e esp32dev
+pio run -e esp32dev
 
-echo "== arduino-cli compile (empty library) =="
-arduino-cli compile --fqbn esp32:esp32:esp32 tests/EmptySketch || echo "(M0: arduino-cli sketch pending — non-fatal until M1)"
+echo "== pio: statusprobe =="
+pio run -t clean -e statusprobe
+pio run -e statusprobe
 
-echo "compile_all: M0 scaffold done (both toolchains clean on empty header)"
+echo "== pio: roundtrip (RoundTrip64K) =="
+pio run -t clean -e roundtrip
+pio run -e roundtrip
+
+echo "== arduino-cli: StatusProbe (avr:uno floor — proves Wire-API portability) =="
+arduino-cli compile --fqbn arduino:avr:uno --library . tests/StatusProbe
+
+echo "== arduino-cli: RoundTrip64K (avr:uno) =="
+arduino-cli compile --fqbn arduino:avr:uno --library . tests/RoundTrip64K
+
+echo "compile_all: M1 gate GREEN (both toolchains, ESP32 PIO + AVR arduino-cli)"

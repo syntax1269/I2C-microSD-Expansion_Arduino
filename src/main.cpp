@@ -1,9 +1,12 @@
-// main.cpp — M0 empty-library build target (PlatformIO expects src/).
-// The real sketches live in tests/ (StatusProbe, RoundTrip64K, LegacyOps...).
+// main.cpp — weak empty-library build target (PlatformIO needs a main to link).
+// Sketches (tests/examples) define their own strong setup()/loop() which
+// override these weak symbols, so Arduino library builds never duplicate them.
+#include <Arduino.h>
 #include <ATtiny3224_I2C_SD_Bridge.h>
 
-void setup() {
-  // M1: I2CSDBridge bridge; bridge.begin();
+__attribute__((weak)) void setup() {
+  // M1: smoke — header linkage only (real flow in tests/ sketches).
 }
 
-void loop() {}
+__attribute__((weak)) void loop() {
+}
