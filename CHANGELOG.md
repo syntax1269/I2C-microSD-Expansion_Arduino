@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.28] - 2026-11-08
+
+### Changed
+
+- **Documented exact 328p split:** Nano minimal build **1002 B SRAM / 12 108 B flash** total; Wire-only baseline **366 B / 2 788 B** → **library-only ≈636 B SRAM / ≈8.0–8.5 KB flash** (shared 32 B buffer, `_appendPath[31]`). SdFat reference on Nano (direct SPI): FAT16/32 **11.9 KB / 855 B**, exFAT **14.9 KB / 895 B** — bridge offloads the filesystem.
+
 ## [0.1.27] - 2026-11-08
 
 ### Changed

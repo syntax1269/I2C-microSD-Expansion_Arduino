@@ -26,7 +26,7 @@ Bridge from its 3.3 V rail (5 V in from Nano `5V` allowed, do not double-power).
   | 256 KB | 26856/23119 | **9.5 / 11.0** | 59231/48583 | **4.3 / 5.2** |
   | 512 KB | 53624/46222 | **9.5 / 11.0** | 118472/97159 | **4.3 / 5.2** |
   Patterns/hashes: `25F70869`, `38A7EB93`, `821129F9` (same bytes both clocks, mismatches 0). So even an under-powered 328P (2 KB SRAM) streams half-MB files through 16 B/32 B AVR caps without a SdFat stack.
-- **SRAM:** Nano build = **862 B globals (41% of 2 KB)** + 64 B AVR Wire buffers (2×32). Host library alone ≈ 600–800 B RAM and 12–13 KB flash. That compares to a full SdFat stack: ~8 KB FAT cache + 2×512 B sector buffers + stack, before any app code. This host streams the file through 64 B/128 B stack windows and verifies as it goes, which fits the 328P (2 KB SRAM, 32 KB flash) with headroom.
+- **SRAM/Flash (328P, -DBRIDGE_MINIMAL core build):** Nano sweep build = **1002 B total SRAM (48.9%) / 12 108 B total flash**. `WireOnly` baseline (core+Serial+Wire) = 366 B / 2 788 B. **Library-only host split ≈ 636 B SRAM / ≈8.0–8.5 KB flash** (library object ≈450 B SRAM incl. `_appendPath[31]` + shared `g_shared[32]`, rest is app buffers). SdFat reference (Nano, direct SPI): **FAT16/32 11.9 KB flash / 855 B SRAM**, exFAT 14.9 KB / 895 B — the bridge offloads the filesystem, halving host cost.
 
 ## Repro
 
