@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.18] - 2026-11-08
+
+### Fixed
+
+- **Pins belong to the sketch, not the library (correction of 0.1.17).** Reverted the `Wire.begin(0,2)` hard-code in `I2CSDBridge::begin`; ESP-01S pins are now set in `tests/SweepEsp8266/Sweep.ino` (`Wire.begin(0,2)` before `bridge.begin()`), and every other example/test now calls `Wire.begin()` (defaults) before `bridge.begin()`. Custom boards (D1/D2 mini, ESP-12E, LoLin) choose their own pins in the sketch; default-pin boards rely on the library fallback unchanged. Re-verified ESP01S sweep identical (262144@400k 18.1/17.1, `D660AF09`, `LEGACY 17/17` ×3) with pins at sketch level only.
+
 ## [0.1.17] - 2026-11-08
 
 ### Fixed

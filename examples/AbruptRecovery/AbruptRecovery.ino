@@ -40,6 +40,7 @@ static bool smallRoundtrip(const char *path, uint32_t kLen) {
 
 void setup() {
   Serial.begin(115200);
+  Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
   if (!bridge.begin(0x6E, 400000)) {
     Serial.println(F("AbruptRecovery: begin FAILED"));
     return;

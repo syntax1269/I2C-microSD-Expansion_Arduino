@@ -5,8 +5,10 @@
 // fly. Prints one machine-readable line per cell + legacy battery:
 //   === SPEED PASS size=... clockHz=... Wms=... Rms=... W=... R=... KB/s ===
 //   === LEGACY PASS 17/17 clockHz=... ===
-// CPU clock is set by board_build.f_cpu (80000000L / 160000000L). ESP01S
-// default I2C pins: SDA GPIO4, SCL GPIO5 (Wire.begin() defaults).
+// CPU clock is set by board_build.f_cpu (80000000L / 160000000L). ESP-01S
+// storage adaptor: SDA GPIO0 / SCL GPIO2 — set explicitly in setup() below.
+// Other ESP8266 dev boards (D1/D2 mini, ESP-12E, ...) use their own
+// Wire defaults or set Wire.begin(sda,scl) in the sketch.
 #include <ATtiny3224_I2C_SD_Bridge.h>
 #include <Wire.h>
 
@@ -143,6 +145,11 @@ void setup() {
   Serial.begin(115200);
   delay(500);
   Serial.println("=== ESP8266 Sweep (host library) ===");
+  // Pin ownership: the sketch sets Wire pins; the library must not hardcode
+  // a dev board. ESP-01S adaptor = SDA GPIO0 / SCL GPIO2. Other boards use
+  // their core defaults (D1/D2 mini GPIO4/5, ESP-12E, ...) or their own
+  // Wire.begin(sda,scl) here before bridge.begin().
+  Wire.begin(0, 2);
   Serial.print("CPU freq MHz="); Serial.println(ESP.getCpuFreqMHz());
 #if defined(F_CPU)
   Serial.print("F_CPU="); Serial.println(F_CPU);

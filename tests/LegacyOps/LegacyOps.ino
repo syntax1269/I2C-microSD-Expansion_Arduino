@@ -20,6 +20,7 @@ static DirEntry entries[4];  // cap 4, just enough for the battery
 
 void setup() {
   Serial.begin(115200);
+  Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
   if (!bridge.begin(0x6E, 100000)) {
     Serial.println(F("LegacyOps: begin FAILED"));
     return;

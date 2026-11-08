@@ -27,6 +27,7 @@ static uint32_t crc32_end(uint32_t crc) {
 void setup() {
   Serial.begin(115200);
   // Library begin() owns Wire.begin() (+ setClock). ESP32 defaults to SDA21/SCL22.
+  Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
   if (!bridge.begin(0x6E, 1000000)) {
     Serial.println(F("RoundTrip64K: begin FAILED"));
     return;

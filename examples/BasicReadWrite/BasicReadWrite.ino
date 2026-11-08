@@ -20,6 +20,7 @@ static uint32_t crc32_end(uint32_t c) { return c ^ 0xFFFFFFFFUL; }
 
 void setup() {
   Serial.begin(115200);
+  Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
   if (!bridge.begin(0x6E, 400000)) {
     Serial.println(F("BasicReadWrite: begin FAILED"));
     return;

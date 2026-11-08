@@ -842,6 +842,7 @@ void setup() {
   } else {
     Serial.println("\nWiFi failed");
   }
+  Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
   if (!g_bridge.begin(BRIDGE_ADDR, 1000000)) {
     Serial.println(F("Bridge begin FAILED @0x6E"));
   } else {

@@ -129,13 +129,11 @@ bool I2CSDBridge::begin(uint8_t address, uint32_t clockHz) {
   _sclHz = clockHz;
 
   if (!_wireBegun) {
-#if defined(ESP8266)
-    // ESP-01S storage adaptor: SDA=GPIO0 SCL=GPIO2. Default Wire.begin()
-    // (4/5) would clobber the scanner pins; keep the adaptor route.
-    I2C_BUS.begin(0, 2);
-#else
+    // Pin selection is owned by the sketch: call Wire.begin(sda,scl) before
+    // bridge.begin() on boards that differ from the core defaults (e.g.
+    // ESP-01S SDA0/SCL2). Core Wire preserves those pins on re-begin;
+    // this fallback keeps default-pin boards (ESP32 21/22, Uno, ...) working.
     I2C_BUS.begin();
-#endif
     _wireBegun = true;
   }
   // Tiny: TinyWireM has no setClock in v1.1.4 (USI fixed); normal: use it.

@@ -52,6 +52,7 @@ static bool roundtripOne(const char *path, uint32_t len, uint32_t seed) {
 
 void setup() {
   Serial.begin(115200);
+  Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
   if (!bridge.begin(0x6E, 100000)) {
     Serial.println(F("LongFileName: begin FAILED"));
     return;

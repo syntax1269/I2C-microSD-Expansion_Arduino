@@ -8,6 +8,7 @@ I2CSDBridge bridge;
 void setup() {
   Serial.begin(115200);
   // Library begin() owns Wire.begin() (+ setClock). ESP32 defaults to SDA21/SCL22.
+  Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
   if (!bridge.begin(0x6E, 1000000)) {
     Serial.println(F("StatusProbe: begin FAILED (no bridge @0x6E)"));
     return;
