@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.25] - 2026-11-08
+
+### Added
+
+- **Nano sustained sweep (`tests/NanoSweep/`):** 128/256/512 KB streamed write→read→verify (no whole-file RAM) at **400 kHz 9.5/11.0** and **100 kHz 4.3/5.2 KB/s** (W/R), all PASS, hashes `25F70869/38A7EB93/821129F9` identical. Full table in `docs/nano_metrics.md`.
+
 ## [0.1.24] - 2026-11-08
 
 ### Fixed
