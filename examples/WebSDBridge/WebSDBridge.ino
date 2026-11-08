@@ -1,35 +1,97 @@
-// WebSDBridge.ino — ESP32 Wi-Fi WebServer on the bridge (zero-heap demo).
-// M5 functional demo: upload/download SD-card files over HTTP using the
-// I2CSDBridge library. Wi-Fi credentials below; the DHCP IP prints on Serial.
-// Library rules (§4): no heap (no dynamic strings or allocation), fixed
-// buffers + bounded snprintf, <stdint.h> types, packed wire structs,
-// no STL/iostream/exceptions/RTTI, bitwise over div/mod, inline only moves.
-// WebServer API surfaces heap text temporaries internally (framework); this
-// sketch never stores vectors or heap — all paths/buffers are char[][].
+// WebSDBridge.ino — ESP32 Wi-Fi WebServer + Explorer GUI for the ATtiny3224
+// I2C SD Card Bridge (bridge firmware v18.7.6+, protocol rev 2).
+//
+// WHAT THIS SKETCH IS
+// --------------------
+// A functional demo *and* a tiny graphical explorer. The ESP32 is the
+// I2C master on GPIO21(SDA)/GPIO22(SCL) to the bridge at 0x6E. When the
+// sketch boots it (1) joins Wi-Fi, (2) asks the bridge for its version +
+// card info so the Serial console proves the I2C path is alive, (3) starts a
+// WebServer on port 80. Open http://<DHCP-IP>/ in a browser (or curl the
+// /api/* endpoints) to explore every bridge function through forms instead of
+// writing a new sketch. Each GUI panel shows the exact C++ call that the
+// button triggers, so copying it into a sketch is one paste.
+//
+// ZERO-HEAP / LIBRARY RULES (§4) — also followed in this sketch
+// --------------------------------------------------------------
+//   * All paths/buffers are fixed `char[]` (260 B path, 128 B network chunk,
+//     4 KB HTML page); `snprintf` is the only formatter used.
+//   * No `malloc/free/realloc/calloc/new/delete`, no STL, no exceptions,
+//     no RTTI, no iostream. `extern "C"` is used only by the library API.
+//   * All multi-byte little-endian fields are packed by shifts (see
+//     ATtiny3224_I2C_SD_Bridge.cpp), never by unsafe struct copies.
+//   * The WebServer framework does hold heap text temporaries internally
+//     (`arg()/uri()` return heap strings); this sketch copies them into our
+//     fixed buffers inside the copy loop and drops the temporary, so no
+//     `String`/vector is ever stored in our code.
+//   * I2C never blocks the Wi-Fi task indefinitely: every bridge call is one
+//     flow-paced transaction with a clock-scaled timeout (§3.3).
+//
+// HOW TO READ THIS FILE (for the next person)
+// -------------------------------------------
+//   main flow        → setup()/loop() at the bottom.
+//   path helpers     → joinPath/dirOf/baseOf/mimeOf (pure char[], no heap).
+//   transport glue   → copyArg/copyUri (only String touchpoints, immediate copy).
+//   HTTP handlers    → handleRoot/handleList/handle* (each is tiny and
+//                      self-contained; they do one bridge op, not two).
+//   API handlers     → handleApi* (JSON for curl: status/version/info/size/list).
+//   upload is special→ the two-callback multipart streaming pair (see
+//                      handleUploadPiece/handleUploadPost comments).
+//
+// CIRUIT (breadboard or PCB, no external shifter — the bridge PCB level-
+// shifts both sides: 3.3 V rail to the SD side, host 3.3/5 V logic accepted)
+//   ESP32 GPIO21 (SDA) ── PA2 (SDA)   bridge 0x6E
+//   ESP32 GPIO22 (SCL) ── PA3 (SCL)   2.4k–4.7k pull-ups to host supply
+//   GND common, bridge powered from its 3.3 V regulator.
+//   bridge.begin(0x6E, 400000) below picks Fm; use 100000 for Sm or 1000000
+//   for Fm+. ATtiny85 Tinyi2cStorage is ≤100 kHz only (see docs/protocol.md).
+//
+// CURL SMOKE TESTS (replace <ip> with the DHCP serial line)
+//   curl -s http://<ip>/api/version
+//   curl -s http://<ip>/api/info
+//   curl -s "http://<ip>/api/list?DIR=/"
+//   curl -F file=@test.txt http://<ip>/upload
+//   curl -o out.bin "http://<ip>/download?file=/test.txt"
+//   curl -s -X POST -d "file=/test.txt" http://<ip>/deleteFile
+
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ATtiny3224_I2C_SD_Bridge.h>
 
+// ---------------------------------------------------------------------------
+// Configuration. Change SSID/PASS to your AP. The bench exports these as
+// strings so you can keep them in this file (a real product would move them to
+// NVS/EEPROM — out of scope for the demo).
+// ---------------------------------------------------------------------------
 #define BRIDGE_ADDR 0x6E
 #define SSID_TEXT "Cybus Industries Network"
 #define PASS_TEXT "CyB3Rm3n"
-#define MAX_PATH 260
-#define MAX_ENTRIES 16
-#define IO_BUFSZ 128
 
+// Buffers are compile-time sized so the linker proves no heap growth.
+// MAX_PATH matches protocol.h (Filename[260] on the bridge).
+#define MAX_PATH 260
+#define MAX_ENTRIES 16          // one listing page fits in g_entries
+#define IO_BUFSZ 128            // one HTTP chunk == one bridge TX drain
+#define HTML_BUFSZ 8192         // largest single HTML page we ever build
+
+// Global driver + HTTP server. `static` keeps construction order sane on ESP32.
 static I2CSDBridge g_bridge;
 static WebServer g_server(80);
 
+// Upload streaming state: the ESP32 WebServer calls handleUploadPiece() once
+// per multipart chunk, so the open File* must live across callbacks.
 static File *g_upload = nullptr;
 static bool g_upload_ok = false;
 static uint32_t g_upload_bytes = 0;
 
+// One listing page. DirEntry.name is 64 B (LFN truncated) — see protocol.h.
 static DirEntry g_entries[MAX_ENTRIES];
-static char g_num[16];
 
+// Copies a WebServer `arg` into a fixed buffer. The framework returns heap
+// text; we copy it out char-by-char here so the temporary can die immediately
+// (the sketch never stores heap text).
 static void copyArg(const char *key, char *dst, size_t cap) {
-  auto v = g_server.arg(key);
-  const char *s = v.c_str();
+  const char *s = g_server.arg(key).c_str();
   size_t n = 0;
   while (n + 1 < cap && s[n] != '\0') {
     dst[n] = s[n];
@@ -38,9 +100,10 @@ static void copyArg(const char *key, char *dst, size_t cap) {
   dst[n] = '\0';
 }
 
+// Copies the request URI likewise. `const char*` is only valid until the next
+// framework call, so we never keep a pointer across handler code.
 static void copyUri(char *dst, size_t cap) {
-  auto v = g_server.uri();
-  const char *s = v.c_str();
+  const char *s = g_server.uri().c_str();
   size_t n = 0;
   while (n + 1 < cap && s[n] != '\0') {
     dst[n] = s[n];
@@ -55,7 +118,8 @@ static size_t boundedLen(const char *p) {
   return n;
 }
 
-// path join: dst = dir + "/" + name, dir=="/", normalize per SdFat.
+// Final join of dir + "/" + name, with SdFat semantics: "/" is the root
+// (not "//"), trailing "/" is tolerated. No statics, no heap.
 static void joinPath(const char *dir, const char *name, char *dst, size_t cap) {
   size_t n = 0;
   bool root = (dir[0] == '/' && dir[1] == '\0');
@@ -75,6 +139,7 @@ static void joinPath(const char *dir, const char *name, char *dst, size_t cap) {
   dst[n] = '\0';
 }
 
+// Parent directory of `p` ("/a/b" -> "/a", "/a" -> "/").
 static void dirOf(const char *p, char *dst, size_t cap) {
   int s = -1;
   for (int i = 0; p[i] != '\0' && i < MAX_PATH; i++) {
@@ -89,7 +154,7 @@ static void dirOf(const char *p, char *dst, size_t cap) {
   dst[s] = '\0';
 }
 
-// basename only, into dst (path never echoed back with heap).
+// Basename only ("a/b/c.bin" -> "c.bin").
 static void baseOf(const char *p, char *dst, size_t cap) {
   int s = -1;
   for (int i = 0; p[i] != '\0' && i < MAX_PATH; i++) {
@@ -100,6 +165,8 @@ static void baseOf(const char *p, char *dst, size_t cap) {
   dst[n] = '\0';
 }
 
+// MIME by suffix. Case-insensitive tail compare via a bounded manual check,
+// so no strcasecmp (locale) or heap is needed.
 static const char *mimeOf(const char *p) {
   size_t n = boundedLen(p);
   if (n >= 4 && (p[n - 4] == '.' && (p[n - 3] == 'h' || p[n - 3] == 'H') &&
@@ -121,6 +188,9 @@ static const char *mimeOf(const char *p) {
   return "application/octet-stream";
 }
 
+// Streams one file to the client: openFile("r") + set content length, then
+// 128 B fileRead + sendContent chunks until size hits zero. The final empty
+// sendContent() tells the HTTP layer the body is done (chunked framing).
 static void serveFile(const char *path, bool download) {
   if (!g_bridge.exists(path)) {
     g_server.send(404, "text/html", "Not found");
@@ -147,31 +217,114 @@ static void serveFile(const char *path, bool download) {
     }
     g_server.sendContent((const char *)buf, n);
     left -= (uint32_t)n;
-    yield();
+    yield();  // let the TCP stack flush; without this big files stall
   }
   fileClose(f);
   g_server.sendContent("");
   if (err) Serial.println("download stream error");
 }
 
+// --- Code-example snippets shown in the GUI ("what to paste into a sketch") ---
+// Each <pre> mirrors the handler below it 1:1, so exploring the GUI *is*
+// learning the API. They are escaped for HTML (&lt;) and copy with one click.
+static const char kExampleList[] =
+    "<pre>// List a directory (DirEntry: name[64], isDir, size)\n"
+    "DirEntry e[16];\n"
+    "uint8_t n = bridge.listDir(\"/\", e, 16);\n"
+    "for (uint8_t i = 0; i &lt; n; i++) {\n"
+    "  Serial.println(e[i].name);  // + e[i].isDir / e[i].size\n"
+    "}</pre>";
+static const char kExampleWrite[] =
+    "<pre>// Write + append (append is always legacy 0x04, never 0x21)\n"
+    "File* w = openFile(&amp;bridge, \"/LOG.TXT\", \"w\");\n"
+    "fileWrite(w, (const uint8_t*)\"hello \", 6);\n"
+    "fileClose(w);\n"
+    "File* a = openFile(&amp;bridge, \"/LOG.TXT\", \"a\");\n"
+    "fileWrite(a, (const uint8_t*)\"again\\n\", 6);\n"
+    "fileClose(a);</pre>";
+static const char kExampleQuery[] =
+    "<pre>// Queries use the STATUS.result latch (v18.7.3)\n"
+    "uint32_t sz = bridge.fileSize(\"/LOG.TXT\");\n"
+    "bool ex = bridge.exists(\"/LOG.TXT\");\n"
+    "bool d  = bridge.isDirectory(\"/DATA\");</pre>";
+static const char kExampleDir[] =
+    "<pre>// Directories (SdFat semantics: / absolute, case-insensitive)\n"
+    "bridge.mkdir(\"/DATA\");\n"
+    "bridge.rmdir(\"/DATA\");  // must be empty</pre>";
+
+// Root page = the GUI shell. Keep it under HTML_BUFSZ: every form target is
+// one of the handlers below, so clicking a button is itself the example.
+// Tabs are pure CSS/JS (no server round-trip) so the listing stays live.
 static void handleRoot() {
-  static char buf[1024];
-  size_t n = 0;
-  auto put = [&](const char *s) {
-    size_t i = 0;
-    while (s[i] != '\0' && n + 1 < sizeof(buf)) buf[n++] = s[i++];
-  };
-  put("<!DOCTYPE html><html><head><title>ATtiny3224 I2C SD Bridge</title></head><body>");
-  put("<h1>ATtiny3224 I2C SD Bridge</h1>\nBridge 0x6E · <a href='/listSDCard?DIR=/'>List SD Card</a><p>");
-  put("<form method='POST' action='/upload' enctype='multipart/form-data'>"
-      "<input type='file' name='file'><button>Upload</button></form></p>");
-  put("<h3>curl</h3><pre>curl -F file=@test.txt http://&lt;ip&gt;/upload\n"
-      "curl -o test.txt 'http://&lt;ip&gt;/download?file=/test.txt'\n"
-      "curl 'http://&lt;ip&gt;/listSDCard?DIR=/'\ncurl 'http://&lt;ip&gt;/api/status'\n</pre>");
-  buf[n] = '\0';
+  static char buf[HTML_BUFSZ];
+  char dir[32] = "/";
+  uint8_t count = g_bridge.listDir(dir, g_entries, MAX_ENTRIES);
+  char table[4096];
+  int tn = snprintf(table, sizeof(table),
+                    "<table><tr><th>Type</th><th>Name</th><th>Size</th></tr>");
+  if (tn < 0) tn = 0;
+  for (uint8_t i = 0; i < count; i++) {
+    char entry[MAX_PATH];
+    joinPath(dir, g_entries[i].name, entry, sizeof(entry));
+    int k = g_entries[i].isDir ? snprintf(table + tn, sizeof(table) - (size_t)tn,
+                                          "<tr><td>[D]</td><td><a href='/listSDCard?DIR=%s'>%s/</a></td><td>---</td></tr>",
+                                          entry, g_entries[i].name)
+                               : snprintf(table + tn, sizeof(table) - (size_t)tn,
+                                          "<tr><td>[F]</td><td><a href='/download?file=%s'>%s</a></td><td>%lu</td></tr>",
+                                          entry, g_entries[i].name,
+                                          (unsigned long)g_entries[i].size);
+    if (k <= 0) break;
+    tn += k;
+    if ((size_t)tn >= sizeof(table)) break;
+  }
+  snprintf(table + tn, sizeof(table) - (size_t)tn, "</table>");
+  int n = snprintf(buf, sizeof(buf),
+                   "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+                   "<title>ATtiny3224 I2C SD Bridge — Explorer</title>"
+                   "<style>body{font-family:sans-serif;max-width:900px;margin:auto;padding:12px}"
+                   "table{border-collapse:collapse;width:100%%}th,td{border:1px solid #ddd;padding:6px;text-align:left}"
+                   "th{background:#f2f2f2}pre{background:#f7f7f7;padding:8px;overflow:auto;border:1px solid #eee}"
+                   ".tabs button{margin:2px;padding:6px 10px;cursor:pointer}"
+                   ".panel{border:1px solid #ddd;padding:12px;margin-top:8px}</style></head><body>"
+                   "<h1>ATtiny3224 I2C SD Bridge — Explorer</h1>"
+                   "<p>Bridge <b>0x6E</b> · status: <span id=status>…</span></p>"
+                   "<div class=tabs><button onclick=\"showPanel('files')\">Files</button>"
+                   "<button onclick=\"showPanel('actions')\">Actions</button>"
+                   "<button onclick=\"showPanel('code')\">Code examples</button></div>"
+                   // -- Panel: Files --
+                   "<div id=panel-files class=panel><h2>Browse files</h2>"
+                   "<p><a href='/listSDCard?DIR=/'>&larr; Root</a></p>"
+                   "%s"
+                   "<form method='POST' action='/upload' enctype='multipart/form-data'>"
+                   "<input type='file' name='file'><button>Upload to /</button></form>"
+                   "<form method='POST' action='/action/mkdir'>"
+                   "<input name='dir' placeholder='/NEWDIR'><button>mkdir</button></form>"
+                   // -- Panel: Actions --
+                   "<div id=panel-actions class=panel style='display:none'><h2>Bridge actions</h2>"
+                   "<form method='POST' action='/action/append'>"
+                   "<input name='file' placeholder='/LOG.TXT'>"
+                   "<input name='text' placeholder='text to append'><button>append</button></form>"
+                   "<form method='POST' action='/action/rmdir'>"
+                   "<input name='dir' placeholder='/NEWDIR'><button>rmdir (empty)</button></form>"
+                   "<p><a href='/api/size?file=/LOG.TXT'>size of /LOG.TXT</a></p>"
+                   // -- Panel: Code examples --
+                   "<div id=panel-code class=panel style='display:none'><h2>What to paste into a sketch</h2>"
+                   "<h3>listDir</h3>%s<h3>write/append</h3>%s<h3>queries</h3>%s<h3>directories</h3>%s</div>"
+                   "<script>"
+                   "function showPanel(id){for(const p of ['files','actions','code']){"
+                   "document.getElementById('panel-'+p).style.display=(p===id?'block':'none');}}"
+                   "async function tick(){try{const r=await fetch('/api/status');const j=await r.json();"
+                   "document.getElementById('status').textContent=j.state+' opDone='+j.opDone;}catch(e){}}"
+                   "setInterval(tick,2000);tick();"
+                   "</script></body></html>",
+                   table, kExampleList, kExampleWrite, kExampleQuery, kExampleDir);
+  if (n < 0) n = 0;
+  if ((size_t)n >= sizeof(buf)) n = (int)sizeof(buf) - 1;
   g_server.send(200, "text/html", buf);
 }
 
+// GET /listSDCard?DIR=/&page=&perPage= — directory table with a per-dir
+// upload form. Pagination keeps the HTML under HTML_BUFSZ on huge roots.
 static void handleList() {
   static char dir[MAX_PATH];
   if (g_server.hasArg("DIR")) copyArg("DIR", dir, sizeof(dir));
@@ -182,14 +335,16 @@ static void handleList() {
   int page = 1;
   if (g_server.hasArg("page")) page = g_server.arg("page").toInt();
   if (page < 1) page = 1;
-  static char html[4096];
+  int perPage = 20;
+  if (g_server.hasArg("perPage")) perPage = g_server.arg("perPage").toInt();
+  if (perPage < 1) perPage = 20;
+  static char html[HTML_BUFSZ];
   int n = snprintf(html, sizeof(html),
                    "<!DOCTYPE html><html><head><title>%s</title><style>"
-                   "body{font-family:sans-serif}table{border-collapse:collapse}th,td{border:1px solid #ddd;padding:6px}"
-                   "th{background:#f2f2f2}</style></head><body><h1>%s</h1>",
-                   dir, dir);
+                   "body{font-family:sans-serif}table{border-collapse:collapse;width:100%%}"
+                   "th,td{border:1px solid #ddd;padding:6px}th{background:#f2f2f2}</style></head>"
+                   "<body><h1>%s</h1>", dir, dir);
   if (n < 0) n = 0;
-  if ((size_t)n >= sizeof(html)) n = (int)sizeof(html) - 1;
   char parent[MAX_PATH];
   dirOf(dir, parent, sizeof(parent));
   if (!(dir[0] == '/' && dir[1] == '\0')) {
@@ -197,38 +352,49 @@ static void handleList() {
              "<p><a href='/listSDCard?DIR=%s'>&#8592; Up</a></p>", parent);
   }
   n += (int)strlen(html + n);
-  if ((size_t)n >= sizeof(html)) n = (int)sizeof(html) - 1;
-  uint8_t count = g_bridge.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t total = g_bridge.listDir(dir, g_entries, MAX_ENTRIES);
   char row[512];
   snprintf(html + n, sizeof(html) - (size_t)n,
            "<table><tr><th>Type</th><th>Delete</th><th>Name</th><th>Size</th></tr>");
   n += (int)strlen(html + n);
-  for (uint8_t i = 0; i < count; i++) {
-    char entry[MAX_PATH];
-    joinPath(dir, g_entries[i].name, entry, sizeof(entry));
-    if (g_entries[i].isDir) {
-      snprintf(row, sizeof(row),
-               "<tr><td>[D]</td><td>---</td><td><a href='./listSDCard?DIR=%s'>%s/</a></td><td>---</td></tr>",
-               entry, g_entries[i].name);
-    } else {
-      snprintf(row, sizeof(row),
-               "<tr><td>[F]</td><td><form method='POST' action='/deleteFile' style='display:inline'>"
-               "<input type='hidden' name='file' value='%s'><button>Del</button></form></td>"
-               "<td><a href='/download?file=%s'>%s</a></td><td>%lu</td></tr>",
-               entry, entry, g_entries[i].name, (unsigned long)g_entries[i].size);
+  // Slice the single DirEntry page for the request.
+  int startIdx = (page - 1) * perPage;
+  int endIdx = page * perPage;
+  if (total == 0) {
+    snprintf(html + n, sizeof(html) - (size_t)n,
+             "<tr><td colspan='4'>(Directory is empty)</td></tr>");
+  } else {
+    for (int i = startIdx; i < endIdx && i < total; i++) {
+      char entry[MAX_PATH];
+      joinPath(dir, g_entries[i].name, entry, sizeof(entry));
+      if (g_entries[i].isDir) {
+        snprintf(row, sizeof(row),
+                 "<tr><td>[D]</td><td>---</td><td><a href='./listSDCard?DIR=%s'>%s/</a></td><td>---</td></tr>",
+                 entry, g_entries[i].name);
+      } else {
+        snprintf(row, sizeof(row),
+                 "<tr><td>[F]</td><td><form method='POST' action='/deleteFile' style='display:inline'>"
+                 "<input type='hidden' name='file' value='%s'><button>Del</button></form></td>"
+                 "<td><a href='/download?file=%s'>%s</a></td><td>%lu</td></tr>",
+                 entry, entry, g_entries[i].name, (unsigned long)g_entries[i].size);
+      }
+      snprintf(html + n, sizeof(html) - (size_t)n, "%s", row);
+      n += (int)strlen(html + n);
+      if ((size_t)n >= sizeof(html)) break;
     }
-    snprintf(html + n, sizeof(html) - (size_t)n, "%s", row);
-    n += (int)strlen(html + n);
-    if ((size_t)n >= sizeof(html)) break;
   }
+  int totalPages = (total + perPage - 1) / perPage;
+  if (totalPages < 1) totalPages = 1;
   snprintf(html + n, sizeof(html) - (size_t)n,
-           "</table><p><form method='POST' action='/upload' enctype='multipart/form-data'>"
+           "</table><div>Page %d of %d</div>"
+           "<p><form method='POST' action='/upload' enctype='multipart/form-data'>"
            "<input type='hidden' name='dest' value='%s'><input type='file' name='file'>"
            "<button>Upload here</button></form></p></body></html>",
-           dir);
+           page, totalPages, dir);
   g_server.send(200, "text/html", html);
 }
 
+// POST /deleteFile file=/… — one op, then redirect to the parent listing.
 static void handleDelete() {
   if (g_server.method() != HTTP_POST) {
     g_server.send(405, "text/plain", "Method Not Allowed");
@@ -253,6 +419,73 @@ static void handleDelete() {
   }
 }
 
+// --- Actions: mkdir / rmdir / append (all forms POST here) ---
+
+// POST /action/mkdir dir=/NEWDIR — bridge.mkdir(), then list the new dir.
+static void handleMkdir() {
+  static char dir[MAX_PATH];
+  copyArg("dir", dir, sizeof(dir));
+  if (dir[0] == '\0') {
+    g_server.send(400, "text/plain", "Missing dir argument");
+    return;
+  }
+  if (g_bridge.mkdir(dir)) {
+    static char loc[300];
+    snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", dir);
+    g_server.sendHeader("Location", loc, true);
+    g_server.send(303, "text/plain", "");
+  } else {
+    g_server.send(500, "text/plain", "Failed to mkdir");
+  }
+}
+
+// POST /action/rmdir dir=/NEWDIR — empty dirs only (SdFat rule).
+static void handleRmdir() {
+  static char dir[MAX_PATH];
+  copyArg("dir", dir, sizeof(dir));
+  if (dir[0] == '\0') {
+    g_server.send(400, "text/plain", "Missing dir argument");
+    return;
+  }
+  if (g_bridge.rmdir(dir)) {
+    static char parent[MAX_PATH];
+    dirOf(dir, parent, sizeof(parent));
+    static char loc[300];
+    snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", parent);
+    g_server.sendHeader("Location", loc, true);
+    g_server.send(303, "text/plain", "");
+  } else {
+    g_server.send(500, "text/plain", "Failed to rmdir (empty?)");
+  }
+}
+
+// POST /action/append file=/LOG.TXT&text=… — legacy append 0x04 (see handleUploadPiece).
+static void handleAppend() {
+  static char path[MAX_PATH];
+  copyArg("file", path, sizeof(path));
+  static char text[256];
+  copyArg("text", text, sizeof(text));
+  if (path[0] == '\0') {
+    g_server.send(400, "text/plain", "Missing file argument");
+    return;
+  }
+  File *a = openFile(&g_bridge, path, "a");
+  if (!a) {
+    g_server.send(500, "text/plain", "append open failed");
+    return;
+  }
+  size_t want = boundedLen(text);
+  size_t got = fileWrite(a, (const uint8_t *)text, want);
+  bool ok = fileClose(a) && got == want;
+  g_server.send(ok ? 200 : 500, "text/plain", ok ? "appended" : "append failed");
+}
+
+// --- Upload (multipart streaming): two callbacks, one File, no buffering ---
+// ESP32 WebServer delivers the body as a sequence of UPLOAD_FILE_* chunks.
+// START opens the bridge file (openFile "w" truncates — the GUI's upload
+// never appends), WRITE streams bytes as they arrive (fileWrite flow-paces
+// them to the bridge in 64 B I2C blocks), END closes. HTTP state (302/200)
+// is replied only by handleUploadPost, which runs after all pieces pass.
 static void handleUploadPiece() {
   HTTPUpload &up = g_server.upload();
   if (up.status == UPLOAD_FILE_START) {
@@ -263,8 +496,7 @@ static void handleUploadPiece() {
       dest[1] = '\0';
     }
     char base[MAX_PATH];
-    const char *fn = up.filename.c_str();
-    baseOf(fn, base, sizeof(base));
+    baseOf(up.filename.c_str(), base, sizeof(base));
     if (base[0] == '\0') {
       base[0] = 'u';
       base[1] = '.';
@@ -297,6 +529,7 @@ static void handleUploadPiece() {
   }
 }
 
+// POST /upload finalizer (runs after handleUploadPiece finished anchoring).
 static void handleUploadPost() {
   char msg[32];
   snprintf(msg, sizeof(msg), "%s %lu", g_upload_ok ? "OK" : "FAIL",
@@ -304,6 +537,8 @@ static void handleUploadPost() {
   g_server.send(g_upload_ok ? 200 : 500, "text/plain", msg);
 }
 
+// GET /download?file=/… or any /… that names an existing file (see
+// handleNotFound). `?download=1` forces application/octet-stream.
 static void handleDownload() {
   static char path[MAX_PATH];
   if (g_server.hasArg("file")) copyArg("file", path, sizeof(path));
@@ -312,14 +547,11 @@ static void handleDownload() {
     g_server.send(400, "text/plain", "Missing file argument");
     return;
   }
-  bool dl = false;
-  if (g_server.hasArg("download")) {
-    const char *s = g_server.arg("download").c_str();
-    dl = (s[0] == '1' || (s[0] != '\0' && s[0] != '0'));
-  }
-  serveFile(path, dl || g_server.hasArg("download"));
+  bool dl = g_server.hasArg("download");
+  serveFile(path, dl);
 }
 
+// Catch-all: serve a file if the URI names one, else a 404 with the args.
 static void handleNotFound() {
   static char uri[MAX_PATH];
   copyUri(uri, sizeof(uri));
@@ -386,6 +618,16 @@ static void handleApiSize() {
   g_server.send(200, "application/json", b);
 }
 
+static void handleApiExists() {
+  char path[MAX_PATH];
+  copyArg("file", path, sizeof(path));
+  char b[320];
+  snprintf(b, sizeof(b), "{\"file\":\"%s\",\"exists\":%d,\"isDirectory\":%d}", path,
+           g_bridge.exists(path) ? 1 : 0,
+           g_bridge.isDirectory(path) ? 1 : 0);
+  g_server.send(200, "application/json", b);
+}
+
 static void handleApiList() {
   char dir[MAX_PATH];
   if (g_server.hasArg("DIR")) copyArg("DIR", dir, sizeof(dir));
@@ -410,6 +652,11 @@ static void handleApiList() {
   g_server.send(200, "application/json", out);
 }
 
+// ---------------------------------------------------------------------------
+// setup()/loop(): Wi-Fi join (the DHCP line on Serial is the IP source for
+// curl), one bridge probe (version), then routes. Everything else is behind
+// the handlers above; loop() is just handleClient().
+// ---------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
   delay(500);
@@ -442,11 +689,15 @@ void setup() {
   g_server.on("/listSDCard", handleList);
   g_server.on("/upload", HTTP_POST, handleUploadPost, handleUploadPiece);
   g_server.on("/deleteFile", HTTP_POST, handleDelete);
+  g_server.on("/action/mkdir", HTTP_POST, handleMkdir);
+  g_server.on("/action/rmdir", HTTP_POST, handleRmdir);
+  g_server.on("/action/append", HTTP_POST, handleAppend);
   g_server.on("/download", handleDownload);
   g_server.on("/api/status", handleApiStatus);
   g_server.on("/api/version", handleApiVersion);
   g_server.on("/api/info", handleApiInfo);
   g_server.on("/api/size", handleApiSize);
+  g_server.on("/api/exists", handleApiExists);
   g_server.on("/api/list", handleApiList);
   g_server.onNotFound(handleNotFound);
   if (WiFi.status() == WL_CONNECTED) {

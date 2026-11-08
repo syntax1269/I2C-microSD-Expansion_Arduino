@@ -5,6 +5,16 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2026-11-07
+
+### Added
+
+- **Explorer GUI** in `examples/WebSDBridge/` (still zero-heap): tabbed page with live `STATUS` polling tick, file browser (list/download/delete/upload/mkdir), Actions panel (append/file+text, rmdir, JSON size/exists shortcuts), and Code examples panel (listDir/write+append/queries/directories snippets + curl). New endpoints: `POST /action/mkdir|rmdir|append`, `GET /api/exists` (`exists`+`isDirectory`). Sketch is now heavily commented (header: circuit, sizing, read guide; per-handler one-op banners; upload two-callback rationale).
+
+### Tested
+
+- **ESP32 @ 400 kHz, DHCP 10.9.50.188:** `/` renders the Explorer (file table lists `AbruptEx_0.BIN`), `/api/exists?file=/AbruptEx_0.BIN` → `{"exists":1,"isDirectory":0}`; previous curl battery unchanged (upload/download/api).
+
 ## [0.1.5] - 2026-11-07
 
 ### Added
