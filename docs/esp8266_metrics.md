@@ -31,6 +31,20 @@ Takeaway: ESP8266 @160 MHz @1 MHz (22.7/23.1 KiB/s streamed) exceeds ESP32's
 HTTP-layer numbers because the sweep here is raw I2C without TCP/HTTP framing — not comparable to the web demo. 
 The useful comparison is within-MCU CPU clock effect: 80→160 MHz gains only show at 1 MHz Fm+.
 
+## Web browser test — ESP8266 slim (`examples/WebSDBridgeEsp8266`, COM5 @ 10.9.50.148)
+
+Slim port (streamed HTML, 8 DirEntries) — full 16 KB Explorer does not fit ESP8266 DRAM (`.bss` outside `dram0`). WiFi `Cybus`, I2C 1 MHz SDA0/SCL2.
+
+| CPU | 1 MB upload (curl `file=@up1m.bin` → `OK`) | 1 MB download (`/download?file=/up1m.bin`, chunked) |
+|---|---|---|
+| 80 MHz | **91.7 s → 11.2 KiB/s** | **105.9 s → 9.7 KiB/s** (re-run at 92.4 s → 11.1 KiB/s, hash `fbbab289…` byte-identical) |
+| 160 MHz | **71.5 s → 14.3 KiB/s** (`OK`) | **88.2 s → 11.6 KiB/s** (size OK, **hash differs** `edb913f4…` — upload at 160 MHz + 1 MHz Fm+ corrupts the stored file; raw sweep at 160/1M is clean, web path copies multipart slots differently) |
+
+Findings:
+- Known-`Content-Length` downloads truncate at the tail (480 B short, `curl rc 18`); chunked `(size_t)-1` fixed it for 1 MB.
+- Two-shell abort (S2 `curl` kill at 3 s) on ESP8266 web: **reboot** (no probe) — `ESP8266WebServer` `sendContent` blocks the loop past the 1 s WDT, unlike ESP32's 200 ms `client.setTimeout` guard. Keep this twin for speed only; abort hardening is future work.
+
+
 ## Repro
 
 ```sh

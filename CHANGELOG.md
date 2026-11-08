@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.19] - 2026-11-08
+
+### Added
+
+- **ESP8266 web browser test** (`examples/WebSDBridgeEsp8266/` slim `ESP8266WebServer` twin, 10.9.50.148 @1 MHz SDA0/SCL2): 80 MHz **11.2/9.7 KiB/s**, 160 MHz **14.3/11.6 KiB/s** (chunked fix for the `Content-Length` tail truncation); documented in `docs/esp8266_metrics.md` alongside the raw sweep and ESP32 reference (19.0/14.7 sync, 20.8/10.0 async).
+
 ## [0.1.18] - 2026-11-08
 
 ### Fixed
