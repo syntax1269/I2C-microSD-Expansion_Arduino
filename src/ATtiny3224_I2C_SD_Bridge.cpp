@@ -15,6 +15,16 @@
 // Single active file handle (bridge is single-file; no heap).
 static BridgeFile gActiveFile;
 
+// Shared staging buffer for all transient frames. The bridge is single-file
+// and no two transports run concurrently, so readStatus/CardInfo/listDir
+// drain can share one buffer instead of each allocating 12–128 B on the
+// stack. Library never calls Serial (sketch owns output) — pure wrapper.
+#if defined(__AVR__) || defined(Tinyi2cStorage)
+static uint8_t g_shared[32];
+#else
+static uint8_t g_shared[128];
+#endif
+
 I2CSDBridge::I2CSDBridge()
     : _addr(I2CSDBRIDGE_DEFAULT_ADDRESS),
       _sclHz(0),
@@ -178,17 +188,16 @@ bool I2CSDBridge::readStatus(StatusFrame &out) {
   // between command and read — bridge discards command on STOP, see fw v17).
   uint8_t err = sendCmd(BRIDGE_CMD_STATUS, nullptr, 0, false);
   if (err != 0) return false;
-  uint8_t buf[12];
-  size_t n = receiveBytes(buf, sizeof(buf));
-  if (n < sizeof(buf)) return false;
-  out.rev = buf[0];
-  out.state = buf[1];
-  out.opDone = buf[2];
-  out.error = buf[3];
-  out.rxFree = (uint16_t)buf[4] | ((uint16_t)buf[5] << 8);
-  out.txAvail = (uint16_t)buf[6] | ((uint16_t)buf[7] << 8);
-  out.result = (uint32_t)buf[8] | ((uint32_t)buf[9] << 8) |
-               ((uint32_t)buf[10] << 16) | ((uint32_t)buf[11] << 24);
+  size_t n = receiveBytes(g_shared, 12);
+  if (n < 12) return false;
+  out.rev = g_shared[0];
+  out.state = g_shared[1];
+  out.opDone = g_shared[2];
+  out.error = g_shared[3];
+  out.rxFree = (uint16_t)g_shared[4] | ((uint16_t)g_shared[5] << 8);
+  out.txAvail = (uint16_t)g_shared[6] | ((uint16_t)g_shared[7] << 8);
+  out.result = (uint32_t)g_shared[8] | ((uint32_t)g_shared[9] << 8) |
+               ((uint32_t)g_shared[10] << 16) | ((uint32_t)g_shared[11] << 24);
   return true;
 }
 
@@ -421,13 +430,12 @@ uint16_t I2CSDBridge::temperatureK() {
     _lastError = normalizeWire(err);
     return 0;
   }
-  uint8_t b[2];
-  if (receiveBytes(b, 2) < 2) {
+  if (receiveBytes(g_shared, 2) < 2) {
     _lastError = BRIDGE_INVALID;
     return 0;
   }
   _lastError = BRIDGE_OK;
-  return (uint16_t)b[0] | ((uint16_t)b[1] << 8);
+  return (uint16_t)g_shared[0] | ((uint16_t)g_shared[1] << 8);
 }
 
 uint16_t I2CSDBridge::adcPA5() {
@@ -436,18 +444,17 @@ uint16_t I2CSDBridge::adcPA5() {
     _lastError = normalizeWire(err);
     return 0;
   }
-  uint8_t b[3];
-  if (receiveBytes(b, 3) < 2) {
+  if (receiveBytes(g_shared, 3) < 2) {
     _lastError = BRIDGE_INVALID;
     return 0;
   }
   // 0xFF/0xFF marks an unavailable channel on this part.
-  if (b[0] == 0xFF && b[1] == 0xFF) {
+  if (g_shared[0] == 0xFF && g_shared[1] == 0xFF) {
     _lastError = BRIDGE_INVALID;
     return 0xFFFF;
   }
   _lastError = BRIDGE_OK;
-  return (uint16_t)b[0] | ((uint16_t)b[1] << 8);
+  return (uint16_t)g_shared[0] | ((uint16_t)g_shared[1] << 8);
 }
 
 bool I2CSDBridge::cardInfo(CardInfo *out) {
@@ -457,28 +464,28 @@ bool I2CSDBridge::cardInfo(CardInfo *out) {
   }
   uint8_t err = sendCmd(BRIDGE_CMD_CARD_INFO, nullptr, 0, false);
   if (err != 0) return false;
-  uint8_t b[24];
-  if (receiveBytes(b, 24) < 24) {
+  if (receiveBytes(g_shared, 24) < 24) {
     _lastError = BRIDGE_INVALID;
     return false;
   }
-  out->mounted = b[0];
-  out->fatType = b[1];
-  out->cardType = b[2];
-  out->rsvd = b[3];
-  out->sectorCount = (uint32_t)b[4] | ((uint32_t)b[5] << 8) | ((uint32_t)b[6] << 16) | ((uint32_t)b[7] << 24);
-  out->freeClusters = (uint32_t)b[8] | ((uint32_t)b[9] << 8) | ((uint32_t)b[10] << 16) | ((uint32_t)b[11] << 24);
-  out->errCode = (uint16_t)b[12] | ((uint16_t)b[13] << 8);
-  out->errData = (uint16_t)b[14] | ((uint16_t)b[15] << 8);
-  out->clusterCount = (uint32_t)b[16] | ((uint32_t)b[17] << 8) | ((uint32_t)b[18] << 16) | ((uint32_t)b[19] << 24);
-  out->sckHz = (uint32_t)b[20] | ((uint32_t)b[21] << 8) | ((uint32_t)b[22] << 16) | ((uint32_t)b[23] << 24);
+  out->mounted = g_shared[0];
+  out->fatType = g_shared[1];
+  out->cardType = g_shared[2];
+  out->rsvd = g_shared[3];
+  out->sectorCount = (uint32_t)g_shared[4] | ((uint32_t)g_shared[5] << 8) | ((uint32_t)g_shared[6] << 16) | ((uint32_t)g_shared[7] << 24);
+  out->freeClusters = (uint32_t)g_shared[8] | ((uint32_t)g_shared[9] << 8) | ((uint32_t)g_shared[10] << 16) | ((uint32_t)g_shared[11] << 24);
+  out->errCode = (uint16_t)g_shared[12] | ((uint16_t)g_shared[13] << 8);
+  out->errData = (uint16_t)g_shared[14] | ((uint16_t)g_shared[15] << 8);
+  out->clusterCount = (uint32_t)g_shared[16] | ((uint32_t)g_shared[17] << 8) | ((uint32_t)g_shared[18] << 16) | ((uint32_t)g_shared[19] << 24);
+  out->sckHz = (uint32_t)g_shared[20] | ((uint32_t)g_shared[21] << 8) | ((uint32_t)g_shared[22] << 16) | ((uint32_t)g_shared[23] << 24);
   _lastError = BRIDGE_OK;
   return true;
 }
 
 void I2CSDBridge::setClockTime(uint8_t y, uint8_t mo, uint8_t d, uint8_t h, uint8_t mi, uint8_t s) {
-  uint8_t b[6] = {y, mo, d, h, mi, s};
-  uint8_t err = sendCmd(BRIDGE_CMD_CLOCK_SET, b, 6, true);
+  g_shared[0] = y; g_shared[1] = mo; g_shared[2] = d;
+  g_shared[3] = h; g_shared[4] = mi; g_shared[5] = s;
+  uint8_t err = sendCmd(BRIDGE_CMD_CLOCK_SET, g_shared, 6, true);
   // No read-back; firmware applies STOP (silently ignores wrong length).
   if (err != 0) _lastError = normalizeWire(err);
   else _lastError = BRIDGE_OK;
@@ -497,8 +504,8 @@ bool I2CSDBridge::format(uint8_t mode) {
   // Explicit-only (no token); guards live in sketch/UI per §3.2.
   StatusFrame before;
   uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
-  uint8_t b[1] = {mode};
-  if (sendCmd(BRIDGE_CMD_FORMAT, b, 1, true) != 0) return false;
+  g_shared[0] = mode;
+  if (sendCmd(BRIDGE_CMD_FORMAT, g_shared, 1, true) != 0) return false;
   int err = waitForOpComplete(doneBefore, I2CSDBRIDGE_OP_TIMEOUT_MS);
   if (err != 0) {
     _lastError = (err == -1) ? BRIDGE_TIMEOUT : BRIDGE_CARD_ERR;
@@ -538,7 +545,7 @@ uint8_t I2CSDBridge::listDir(const char *path, DirEntry *out, uint8_t outCap) {
       return 0;
     }
   }
-  // Drain + parse (streaming state machine, no 4 KB buffer).
+  // Drain + parse (streaming state machine, single shared buffer).
   enum : uint8_t { P_TYPE = 0, P_NAME = 1, P_SIZE = 2, P_END = 3 };
   uint8_t pstate = P_TYPE;
   uint8_t isDir = 0;
@@ -548,7 +555,6 @@ uint8_t I2CSDBridge::listDir(const char *path, DirEntry *out, uint8_t outCap) {
   bool overflow = false;
   uint8_t count = 0;
   bool finished = false;
-  uint8_t drain[128];
   uint32_t start = millis();
   uint32_t limit = scaleTimeout(I2CSDBRIDGE_COMMIT_TIMEOUT_MS);
   while (!finished) {
@@ -572,13 +578,13 @@ uint8_t I2CSDBridge::listDir(const char *path, DirEntry *out, uint8_t outCap) {
         count = 0;
         break;
       }
-      size_t want = st.txAvail > sizeof(drain) ? sizeof(drain) : st.txAvail;
+      size_t want = st.txAvail > sizeof(g_shared) ? sizeof(g_shared) : st.txAvail;
 #if defined(__AVR__) && !defined(Tinyi2cStorage)
       if (want > 32) want = 32;
 #endif
-      size_t n = receiveBytes(drain, want);
+      size_t n = receiveBytes(g_shared, want);
       for (size_t i = 0; i < n && !finished; i++) {
-        uint8_t cb = drain[i];
+        uint8_t cb = g_shared[i];
         if (pstate == P_TYPE) {
           if (cb == 0xFF) {
             finished = true;  // end of stream

@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.27] - 2026-11-08
+
+### Changed
+
+- **Shared transport staging:** all transient frames (`readStatus`, `cardInfo`, `temperatureK/adcPA5`, `setClockTime/format`, `listDir` drain) now share one static buffer (32 B on AVR, 128 B elsewhere) instead of per-call stack arrays. Library still has **zero `Serial` calls** (verified `grep Serial` empty) — the wrapper only moves bytes and reports `lastError()`. Exact SRAM (Nano minimal build): **1002 B total (48.9%)**: Wire baseline 366 B, library globals + shared buffer ≈636 B (incl. `_appendPath[31]`), sketch buffers ≈192 B. Flash **12 108 B**.
+
 ## [0.1.26] - 2026-11-08
 
 ### Added
