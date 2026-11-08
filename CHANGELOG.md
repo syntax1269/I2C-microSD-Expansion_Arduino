@@ -5,6 +5,16 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2026-11-07
+
+### Added
+
+- **M5 functional demo `examples/WebSDBridge/`** (ESP32 Wi-Fi WebServer over the bridge, adapted from `Legacy_Code/ESP8266_i2c-sdcard_webserver`): zero-heap sketch (`char[]` paths/buffers, fixed `DirEntry[16]`, bounded `snprintf`, pulls HTML/JSON via the `WebServer` upload/drain callbacks); browser `/` + `/listSDCard` (paginated, upload-to-dir form) + `/upload` (multipart `file` → `bridge "w"`, streaming 128 B) + `/download?file=…` (Content-Length + 128 B chunks) + `/deleteFile` POST + `/api/status|version|info|size|list` JSON for curl.
+
+### Tested
+
+- **ESP32 bench @ 400 kHz, DHCP 10.9.50.188** (Serial `HTTP server started @ http://10.9.50.188/`): `/api/status` → `rev=2/state=5`, `/api/version` → `18.7.6`, `/api/info` → `mounted=1 FAT32 SDHC`, `/api/list?DIR=/` → 3 entries incl. uploaded `ct.txt size=38`, upload `ct.txt` → `OK 38`, `/api/size` → `size 38 exists 1`, `/download` → byte-identical, `/deleteFile` → 303 with root list sans `ct.txt`. Serial console is the IP source (DHCP), curl is the test harness (`curl.exe` on Windows).
+
 ## [0.1.4] - 2026-11-07
 
 ### Added
