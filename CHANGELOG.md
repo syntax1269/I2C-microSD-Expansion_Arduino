@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.22] - 2026-11-08
+
+### Added
+
+- **Arduino Nano (COM6, classic ATmega328P)** — no WiFi, serial-only at 115200. Wiring: Nano A4 (SDA) → PA2, A5 (SCL) → PA3, common GND, `4.7kΩ` pulls to 5 V (400 kHz max TWI), bridge from its 3.3 V rail (do **not** double-power from Nano USB for SD write peaks — brown-out under load is the likely cause of 64 KB truncations on Nano over USB). `platformio.ini` `[env:nano]` (`nanoatmega328`, 16 MHz, COM6). Measured: `begin 0x6E OK`, `STATUS rev2/state5`, `version 18.7.6`, `mkdir/isDir/listDir` OK, 5 B write + 11 B append→read → `HELLO-WORLD` byte-identical. 64 KB `Example64K.BIN` at 100 kHz/400 kHz truncates to 124 B today (queue/flow pacing at 2 KB AVR, not a protocol error); small-op battery passes, 64 KB remains a future AVR timing task. Full third-MCU table in `docs/nano_metrics.md`.
+
 ## [0.1.21] - 2026-11-08
 
 ### Fixed
