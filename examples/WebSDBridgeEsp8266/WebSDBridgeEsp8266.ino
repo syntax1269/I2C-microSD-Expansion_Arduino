@@ -12,7 +12,7 @@
 #define SSID_TEXT "Cybus Industries Network"
 #define PASS_TEXT "CyB3Rm3n"
 #define MAX_PATH 260
-#define MAX_ENTRIES 8
+#define MAX_ENTRIES 32
 #define IO_BUFSZ 128
 // Bus ceiling = lowest max among devices on the bus. Sole-device absolute
 // stability for ESP8266 (web path) is 400 kHz Fm: raw I2C tolerates 1 MHz
@@ -61,7 +61,7 @@ static void dirOf(const char *p, char *dst, size_t cap) {
   for (int i = 0; i < s && (size_t)i + 1 < cap; i++) { dst[i] = p[i]; dst[s] = '\0'; }
 }
 static void baseOf(const char *p, char *dst, size_t cap) {
-  int s = -1; for (int i = 0; p[i] != '\0' && i < MAX_PATH; i++) if (p[i] == '/') s = i;
+  int s = -1; for (int i = 0; p[i] != '\0' && i < MAX_PATH; i++) if (p[i] == '/' || p[i] == '\\') s = i;
   size_t n = 0; for (int i = s + 1; p[i] != '\0' && n + 1 < cap; i++) dst[n++] = p[i]; dst[n] = '\0';
 }
 static const char *mimeOf(const char *p) {
@@ -205,7 +205,7 @@ static void handleApiInfo() { CardInfo ci; if (!g_bridge.cardInfo(&ci)) { g_serv
 static void handleApiTemp() { uint16_t k=g_bridge.temperatureK(); char b[64]; snprintf(b,sizeof(b),"{\"kelvin\":%u,\"celsius\":%d}",(unsigned)k,(int)k-273); g_server.send(200,"application/json",b); }
 static void handleApiSize() { char path[MAX_PATH]; copyArg("file",path,sizeof(path)); char b[384]; snprintf(b,sizeof(b),"{\"file\":\"%s\",\"size\":%lu,\"exists\":%d}",path,(unsigned long)g_bridge.fileSize(path),g_bridge.exists(path)?1:0); g_server.send(200,"application/json",b); }
 static void handleApiExists() { char path[MAX_PATH]; copyArg("file",path,sizeof(path)); char b[384]; snprintf(b,sizeof(b),"{\"file\":\"%s\",\"exists\":%d,\"isDirectory\":%d}",path,g_bridge.exists(path)?1:0,g_bridge.isDirectory(path)?1:0); g_server.send(200,"application/json",b); }
-static void handleApiList() { char dir[MAX_PATH]; if (g_server.hasArg("DIR")) copyArg("DIR",dir,sizeof(dir)); else { dir[0]='/'; dir[1]='\0'; } uint8_t n=g_bridge.listDir(dir,g_entries,MAX_ENTRIES); static char out[2048]; int m=snprintf(out,sizeof(out),"{\"dir\":\"%s\",\"count\":%u,\"entries\":[",dir,n); if(m<0)m=0; for(uint8_t i=0;i<n;i++){ int k=snprintf(out+m,sizeof(out)-(size_t)m,"%s{\"isDir\":%s,\"name\":\"%s\",\"size\":%lu}",i?",":"",g_entries[i].isDir?"true":"false",g_entries[i].name,(unsigned long)g_entries[i].size); if(k<=0)break; m+=k; if((size_t)m>=sizeof(out))break; } snprintf(out+m,sizeof(out)-(size_t)m,"]}");
+static void handleApiList() { char dir[MAX_PATH]; if (g_server.hasArg("DIR")) copyArg("DIR",dir,sizeof(dir)); else { dir[0]='/'; dir[1]='\0'; } uint8_t n=g_bridge.listDir(dir,g_entries,MAX_ENTRIES); static char out[4096]; int m=snprintf(out,sizeof(out),"{\"dir\":\"%s\",\"count\":%u,\"entries\":[",dir,n); if(m<0)m=0; for(uint8_t i=0;i<n;i++){ int k=snprintf(out+m,sizeof(out)-(size_t)m,"%s{\"isDir\":%s,\"name\":\"%s\",\"size\":%lu}",i?",":"",g_entries[i].isDir?"true":"false",g_entries[i].name,(unsigned long)g_entries[i].size); if(k<=0)break; m+=k; if((size_t)m>=sizeof(out))break; } snprintf(out+m,sizeof(out)-(size_t)m,"]}");
   g_server.send(200,"application/json",out); }
 
 void setup() {

@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.21] - 2026-11-08
+
+### Fixed
+
+- **ESP8266 browser upload appeared to vanish:** root/list/`/api/list` were capped at 8 `DirEntry`s, so once the card had 24 files every new browser upload landed past the cap and refresh looked unchanged (`count:8` in `/api/list`). Raised `MAX_ENTRIES 8→32` (api buffer `2048→4096` to match) and fixed `baseOf` to split on `\` as well as `/` (Windows `C:\fakepath\` names). Verified live @80 MHz: fresh 8827 B upload now renders as row 24 on `/` and `/api/list`.
+
 ## [0.1.20] - 2026-11-08
 
 ### Changed
