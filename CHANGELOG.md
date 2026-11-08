@@ -5,6 +5,20 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.17] - 2026-11-08
+
+### Fixed
+
+- **ESP8266 pin fix:** `I2CSDBridge::begin` now does `Wire.begin(0,2)` on `ESP8266` (ESP-01S adaptor: SDA GPIO0/SCL GPIO2) instead of default `4/5`. Scanner proven before sweep: `0x6E ACK` at 100k + 400k on GPIO0/2, zero ACKs on GPIO4/5. ESP32 unaffected.
+
+### Tested (ESP8266 ESP-01S COM5 — flash erased at start)
+
+- Erased (`esptool erase_flash` OK), flashed via `tool-esptoolpy` (PlatformIO's `tool-esptool` drops the 26 MHz part: `Timed out waiting for packet header`; manual `esptool.py` works).
+- **Card on ESP8266 adaptor:** `FAT16/SD2`, 1,976,586,240 B (`3862528×512`), vs ESP32 card `FAT32/SDHC` 7,816,085,504 B — different SDs in the two benches.
+- **80 MHz sweep (`esp8266_80`):** 262144@100k **5.8/6.1**, @400k **18.3/17.1**, @1M **18.3/17.2 KB/s (W/R)** — 400k/1M identical (ESP8266 Wire clamps 1 MHz at 80 MHz CPU). 64 KB CRC `D660AF09` PASS both; `LEGACY 17/17` at 100k/400k/1M. Free heap 49,440.
+- **160 MHz sweep (`esp8266_160`):** 262144@100k **5.7/6.0**, @400k **16.9/16.5**, @1M **22.7/23.1 KB/s** — 160 MHz unlocks real 1 MHz Fm+ (+2× vs 400k). 64 KB `D660AF09` PASS; `LEGACY 17/17` all clocks.
+- Both speeds fit `esp01_1m` (80 MHz: 31,024 B RAM 37.9% / 277,783 B flash 36.5% for sweep sketch). Full per-cell lines in `docs/esp8266_metrics.md`.
+
 ## [0.1.16] - 2026-11-08
 
 ### Fixed
