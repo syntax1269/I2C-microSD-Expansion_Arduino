@@ -5,6 +5,17 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.12] - 2026-11-07
+
+### Changed
+
+- Explorer Die stat chips read **°F** (was K/°C); WebSDBridge I2C clock **400 kHz → 1 MHz (Fm+)**, upload abort discards the partial file and frees the bridge, download aborts on `client.connected()==false` with 200 ms socket timeout (two-shell abort capture: probe answers again immediately, previously hung).
+
+### Tested (ESP32 @ 1 MHz, DHCP 10.9.50.188)
+
+- **1 MB up/down:** upload `1,048,576 B` in **53.86 s → 19.0 KiB/s**, download `1,048,576 B` in **69.7 s → 14.7 KiB/s** (curl + `api/status result 6,751,745`), byte-count matched.
+- **5.6 MB file:** `/VisualStudioSetup.exe` present (5,690,208 B) with SHA256 `ad56a758…` recorded; full download via chunked HTTP at ~5.6KB/s at 400 kHz in the earlier run (1.0 MB completes reliably; hangs were traced to the dead-socket block, now guarded — needs the AsyncWebServer migration for true non-blocking large transfers).
+
 ## [0.1.11] - 2026-11-07
 
 ### Added

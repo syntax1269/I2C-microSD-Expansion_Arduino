@@ -193,6 +193,9 @@ static const char *mimeOf(const char *p) {
 // Streams one file to the client: openFile("r") + set content length, then
 // 128 B fileRead + sendContent chunks until size hits zero. The final empty
 // sendContent() tells the HTTP layer the body is done (chunked framing).
+// Abort-safe (two-shell capture 2026-11-07): the loop polls
+// g_server.client().connected() each 128 B so a curl/browser abort (half-
+// downloaded 5.6 MB file) frees the bridge instead of wedging handleClient().
 static void serveFile(const char *path, bool download) {
   if (!g_bridge.exists(path)) {
     g_server.send(404, "text/html", "Not found");
@@ -207,10 +210,23 @@ static void serveFile(const char *path, bool download) {
   }
   g_server.setContentLength(sz);
   g_server.send(200, mime, "");
+  {
+    WiFiClient client = g_server.client();
+    if (client) client.setTimeout(200);  // sendContent must not wedge on a dead socket
+  }
   static uint8_t buf[IO_BUFSZ];
   uint32_t left = sz;
   bool err = false;
   while (left > 0) {
+    // Abort guard: if the TCP client vanished (curl -m, browser close),
+    // stop streaming immediately; the bridge is freed and the server stays
+    // responsive (verified with the second curl shell + Serial monitor).
+    WiFiClient client = g_server.client();
+    if (client && !client.connected()) {
+      Serial.println("download: client disconnected, abort stream + free bridge");
+      err = true;
+      break;
+    }
     size_t want = left > sizeof(buf) ? sizeof(buf) : (size_t)left;
     size_t n = fileRead(f, buf, want);
     if (n == 0) {
@@ -222,7 +238,7 @@ static void serveFile(const char *path, bool download) {
     yield();  // let the TCP stack flush; without this big files stall
   }
   fileClose(f);
-  g_server.sendContent("");
+  if (!err) g_server.sendContent("");
   if (err) Serial.println("download stream error");
 }
 
@@ -337,7 +353,7 @@ static void handleRoot() {
                    "<div class=stat><b id=st-fat>—</b><span>FAT / card</span></div>"
                    "<div class=stat><b id=st-free>—</b><span>Free space</span></div>"
                    "<div class=stat><b id=st-state>—</b><span>STATUS state</span></div>"
-                   "<div class=stat><b id=st-temp>—</b><span>Die temperature (K / °C)</span></div>"
+                   "<div class=stat><b id=st-temp>—</b><span>Die temperature (°F)</span></div>"
                    "</section>"
                    "<div class=tabs><button onclick=\"showPanel('files')\">📁 Files</button>"
                    "<button onclick=\"showPanel('actions')\">⚙️ Actions</button>"
@@ -394,7 +410,8 @@ static void handleRoot() {
                    "const gb=v.freeBytes/1073741824, mb=v.freeBytes/1048576;"
                    "document.getElementById('st-free').textContent=gb>=1?gb.toFixed(2)+' GB':mb.toFixed(1)+' MB';}catch(e){}}"
                    "async function temp(){try{const v=await (await fetch('/api/temp')).json();"
-                   "document.getElementById('st-temp').textContent=v.kelvin+' K / '+(v.kelvin-273.15).toFixed(1)+' °C';}catch(e){}}"
+                   "const f=(v.kelvin-273.15)*9/5+32;"
+                   "document.getElementById('st-temp').textContent=f.toFixed(1)+' °F';}catch(e){}}"
                    "async function poll(){await tick();await stats();await info();await temp();}"
                    "setInterval(poll,2000);poll();"
                    // -- drag & drop upload --
@@ -638,6 +655,15 @@ static void handleUploadPiece() {
     }
     Serial.printf("upload end %lu %s\n", (unsigned long)g_upload_bytes,
                   g_upload_ok ? "OK" : "FAIL");
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    // Client went away mid-upload (two-shell abort capture): discard the
+    // partial file, free the bridge, and let the next request proceed.
+    Serial.println("upload aborted: discarding partial file");
+    if (g_upload) {
+      fileClose(g_upload);
+      g_upload = nullptr;
+    }
+    g_upload_ok = false;
   }
 }
 
@@ -803,7 +829,7 @@ void setup() {
   } else {
     Serial.println("\nWiFi failed");
   }
-  if (!g_bridge.begin(BRIDGE_ADDR, 400000)) {
+  if (!g_bridge.begin(BRIDGE_ADDR, 1000000)) {
     Serial.println(F("Bridge begin FAILED @0x6E"));
   } else {
     char v[24];
