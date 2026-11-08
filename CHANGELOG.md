@@ -5,6 +5,16 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] - 2026-11-07
+
+### Changed
+
+- **Explorer GUI made modern + complete** (`examples/WebSDBridge/`): gradient header with live-status pill, sticky top nav, stat cards (version / FAT+card / free clusters / STATUS state polled every 2 s), search filter, pagination styled, drag-&-drop upload zone (FormData POST to `/upload`), toast shell, dark-code panels with copyable C++/curl snippets and try-it links for every action. New coverage: `POST /action/clock|reboot|format` (danger-guarded), `GET /api/temp|adc` plus fuller Actions cards (append/query/dirs/version). Sketch stays zero-heap (`char[]`/`snprintf`, no heap Strings stored — framework temporaries copied immediately).
+
+### Tested
+
+- **ESP32 @ 400 kHz, DHCP 10.9.50.188:** `/` renders Explorer (stat grid, drag-drop, panels); `/listSDCard` shows modern table with search/delete/download; `/api/status` → `{"rev":2,"state":5,...}` unchanged.
+
 ## [0.1.6] - 2026-11-07
 
 ### Added

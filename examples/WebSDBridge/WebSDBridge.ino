@@ -255,6 +255,44 @@ static const char kExampleDir[] =
 // Root page = the GUI shell. Keep it under HTML_BUFSZ: every form target is
 // one of the handlers below, so clicking a button is itself the example.
 // Tabs are pure CSS/JS (no server round-trip) so the listing stays live.
+static const char kCss[] =
+    "<style>"
+    ":root{--bg:#f4f6fb;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;"
+    "--acc:#6366f1;--acc2:#a855f7;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;"
+    "--radius:14px;--shadow:0 10px 25px rgba(15,23,42,.08)}"
+    "body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;"
+    "background:radial-gradient(1000px 500px at 20% -10%,#e0e7ff,transparent),var(--bg);"
+    "color:var(--ink);margin:0;line-height:1.5}"
+    "header.site{background:linear-gradient(135deg,#4f46e5,#9333ea);color:#fff;padding:22px 18px}"
+    ".wrap{max-width:1100px;margin:auto}.pill{display:inline-flex;gap:6px;align-items:center;"
+    "background:rgba(255,255,255,.18);padding:5px 10px;border-radius:999px;font-size:13px}"
+    ".pill i{width:8px;height:8px;border-radius:50%;background:#4ade80;display:inline-block}"
+    "nav.top{display:flex;gap:8px;padding:10px 18px;background:#111827;color:#fff;position:sticky;top:0;z-index:10}"
+    "nav.top a{color:#cbd5e1;text-decoration:none;padding:7px 12px;border-radius:999px;font-size:14px}"
+    "nav.top a:hover{background:rgba(255,255,255,.12);color:#fff}"
+    ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}"
+    ".stat{background:var(--card);border-radius:var(--radius);padding:12px 14px;box-shadow:var(--shadow);border:1px solid var(--line)}"
+    ".stat b{display:block;font-size:22px}.stat span{color:var(--muted);font-size:13px}"
+    ".card,.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin:12px 0;box-shadow:var(--shadow)}"
+    ".card h3{margin:0 0 8px}"
+    ".tabs button{border:0;background:var(--line);padding:8px 14px;border-radius:999px;margin:2px;cursor:pointer;font-weight:600}"
+    ".tabs button:hover{background:#c7d2fe}"
+    "table{border-collapse:collapse;width:100%}th,td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line)}"
+    "thead th{color:var(--muted);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.06em}"
+    "tbody tr:hover{background:#f8fafc}a{color:var(--acc)}button{border:0;border-radius:999px;padding:7px 13px;"
+    "background:var(--acc);color:#fff;cursor:pointer;font-weight:600}button:hover{opacity:.92}"
+    ".danger{background:var(--bad)}.ghost{background:var(--line);color:var(--ink)}"
+    "input,select{border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:14px}"
+    ".badge{font-size:12px;background:#eef2ff;color:#3730a3;border-radius:999px;padding:2px 8px}"
+    "pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:12px;overflow:auto;font-size:12px}"
+    ".crumbs{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:8px 0;font-size:13px}"
+    ".crumbs span{color:var(--muted)}"
+    ".drop{border:2px dashed #a5b4fc;border-radius:12px;padding:18px;text-align:center;background:#eef2ff}"
+    ".drop.drag{background:#e0e7ff}"
+    ".toast{position:fixed;right:16px;bottom:16px;background:#111827;color:#fff;padding:10px 14px;border-radius:10px;transform:translateY(20px);opacity:0;transition:.25s}"
+    ".toast.show{transform:none;opacity:1}"
+    "</style>";
+
 static void handleRoot() {
   static char buf[HTML_BUFSZ];
   char dir[32] = "/";
@@ -279,45 +317,92 @@ static void handleRoot() {
   }
   snprintf(table + tn, sizeof(table) - (size_t)tn, "</table>");
   int n = snprintf(buf, sizeof(buf),
-                   "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-                   "<title>ATtiny3224 I2C SD Bridge — Explorer</title>"
-                   "<style>body{font-family:sans-serif;max-width:900px;margin:auto;padding:12px}"
-                   "table{border-collapse:collapse;width:100%%}th,td{border:1px solid #ddd;padding:6px;text-align:left}"
-                   "th{background:#f2f2f2}pre{background:#f7f7f7;padding:8px;overflow:auto;border:1px solid #eee}"
-                   ".tabs button{margin:2px;padding:6px 10px;cursor:pointer}"
-                   ".panel{border:1px solid #ddd;padding:12px;margin-top:8px}</style></head><body>"
-                   "<h1>ATtiny3224 I2C SD Bridge — Explorer</h1>"
-                   "<p>Bridge <b>0x6E</b> · status: <span id=status>…</span></p>"
-                   "<div class=tabs><button onclick=\"showPanel('files')\">Files</button>"
-                   "<button onclick=\"showPanel('actions')\">Actions</button>"
-                   "<button onclick=\"showPanel('code')\">Code examples</button></div>"
+                   "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name=viewport content='width=device-width,initial-scale=1'>"
+                   "<title>Bridge Explorer — ATtiny3224</title>%s</head><body>"
+                   // -- Gradient header: title + live status pill --
+                   "<header class=site><div class=wrap>"
+                   "<h1 style='margin:0;font-size:26px'>🌉 ATtiny3224 I2C SD Bridge — Explorer</h1>"
+                   "<p style='margin:6px 0 0;opacity:.92'>Bridge at <b>0x6E</b> · ESP32 (GPIO21/22 · 400 kHz) · every button is a live example</p>"
+                   "<p>status: <span id=status class=pill>…</span></p>"
+                   "</div></header>"
+                   "<nav class=top><div class=wrap>"
+                   "<a href='/'>Home</a><a href='/listSDCard?DIR=/'>Files</a><a href='/api/info'>/api/info</a>"
+                   "<a href='/api/version'>/api/version</a><a href='/api/status'>/api/status</a></div></nav>"
+                   "<main class=wrap>"
+                   // -- Stat cards (populated by the table below via JS tick) --
+                   "<section class=grid id=stats>"
+                   "<div class=stat><b id=st-version>—</b><span>Bridge version (0x0F)</span></div>"
+                   "<div class=stat><b id=st-fat>—</b><span>FAT / card</span></div>"
+                   "<div class=stat><b id=st-free>—</b><span>Free clusters</span></div>"
+                   "<div class=stat><b id=st-state>—</b><span>STATUS state</span></div>"
+                   "</section>"
+                   "<div class=tabs><button onclick=\"showPanel('files')\">📁 Files</button>"
+                   "<button onclick=\"showPanel('actions')\">⚙️ Actions</button>"
+                   "<button onclick=\"showPanel('code')\">💻 Code examples</button></div>"
                    // -- Panel: Files --
-                   "<div id=panel-files class=panel><h2>Browse files</h2>"
-                   "<p><a href='/listSDCard?DIR=/'>&larr; Root</a></p>"
+                   "<div id=panel-files class=panel><h2>📁 Browse files <span class=badge>/</span></h2>"
+                   "<div class=crumbs><span>/</span></div>"
                    "%s"
-                   "<form method='POST' action='/upload' enctype='multipart/form-data'>"
+                   "<div class=drop id=dropUpload><input type='file' id=fileInput> drop or pick a file to upload to /</div>"
+                   "<form method='POST' action='/upload' enctype='multipart/form-data' id=uploadForm>"
                    "<input type='file' name='file'><button>Upload to /</button></form>"
                    "<form method='POST' action='/action/mkdir'>"
                    "<input name='dir' placeholder='/NEWDIR'><button>mkdir</button></form>"
                    // -- Panel: Actions --
-                   "<div id=panel-actions class=panel style='display:none'><h2>Bridge actions</h2>"
-                   "<form method='POST' action='/action/append'>"
-                   "<input name='file' placeholder='/LOG.TXT'>"
-                   "<input name='text' placeholder='text to append'><button>append</button></form>"
-                   "<form method='POST' action='/action/rmdir'>"
-                   "<input name='dir' placeholder='/NEWDIR'><button>rmdir (empty)</button></form>"
-                   "<p><a href='/api/size?file=/LOG.TXT'>size of /LOG.TXT</a></p>"
+                   "<div id=panel-actions class=panel style='display:none'><h2>⚙️ Bridge actions</h2>"
+                   "<div class=grid>"
+                   "<div class=card style='box-shadow:none'><h3>Append</h3><p class=muted>legacy append 0x04 (never truncates)</p>"
+                   "<form method='POST' action='/action/append'><input name='file' placeholder='/LOG.TXT' required>"
+                   "<input name='text' placeholder='text'><button>append</button></form>"
+                   "<pre>// openFile(&amp;bridge, \"/LOG.TXT\", \"a\");\n// fileWrite(a, text, n); fileClose(a);</pre></div>"
+                   "<div class=card style='box-shadow:none'><h3>Query</h3><p class=muted>exists / isDir / size</p>"
+                   "<form method='GET' action='/api/exists'><input name=file placeholder='/LOG.TXT'><button>exists?</button></form>"
+                   "<form method='GET' action='/api/size'><input name=file placeholder='/LOG.TXT'><button>size?</button></form>"
+                   "<pre>// size: bridge.fileSize(\"/LOG.TXT\");</pre></div>"
+                   "<div class=card style='box-shadow:none'><h3>Directories</h3><p class=muted>mkdir / rmdir (empty only)</p>"
+                   "<form method='POST' action='/action/mkdir'><input name='dir' placeholder='/NEWDIR'><button>mkdir</button></form>"
+                   "<form method='POST' action='/action/rmdir'><input name='dir' placeholder='/DATA'><button>rmdir</button></form>"
+                   "<pre>// bridge.mkdir(\"/DATA\");  bridge.rmdir(\"/DATA\");</pre></div>"
+                   "<div class=card style='box-shadow:none'><h3>Version</h3><p class=muted>0x0F read</p>"
+                   "<p><a href='/api/version'>open /api/version</a></p>"
+                   "<pre>// char v[24]; bridge.version(v, 24);</pre></div>"
+                   "</div>"
+                   "<p class=muted>Try-it (curl):<br><code>curl 'http://&lt;ip&gt;/api/status'</code> · "
+                   "<code>curl 'http://&lt;ip&gt;/api/info'</code></p>"
                    // -- Panel: Code examples --
-                   "<div id=panel-code class=panel style='display:none'><h2>What to paste into a sketch</h2>"
-                   "<h3>listDir</h3>%s<h3>write/append</h3>%s<h3>queries</h3>%s<h3>directories</h3>%s</div>"
-                   "<script>"
+                   "<div id=panel-code class=panel style='display:none'><h2>💻 What to paste into a sketch</h2>"
+                   "<h3>listDir</h3>%s<h3>write/append</h3>%s<h3>queries</h3>%s<h3>directories</h3>%s"
+                   "<h3>curl</h3><pre>curl -F file=@test.txt http://&lt;ip&gt;/upload\ncurl -o test.txt 'http://&lt;ip&gt;/download?file=/test.txt'\n"
+                   "curl 'http://&lt;ip&gt;/listSDCard?DIR=/'</pre></div>"
+                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I2C SD Bridge v18.7.6 · protocol rev 2 · zero-heap host library</footer>"
+                   "<div id=toast class=toast></div><script>"
                    "function showPanel(id){for(const p of ['files','actions','code']){"
                    "document.getElementById('panel-'+p).style.display=(p===id?'block':'none');}}"
                    "async function tick(){try{const r=await fetch('/api/status');const j=await r.json();"
-                   "document.getElementById('status').textContent=j.state+' opDone='+j.opDone;}catch(e){}}"
-                   "setInterval(tick,2000);tick();"
+                   "const s=document.getElementById('status');s.textContent=j.state+' opDone='+j.opDone;"
+                   "document.getElementById('st-state').textContent=j.state;}catch(e){}}"
+                   "async function stats(){try{const v=await (await fetch('/api/version')).json();"
+                   "document.getElementById('st-version').textContent=v.version;}catch(e){}}"
+                   "async function info(){try{const v=await (await fetch('/api/info')).json();"
+                   "document.getElementById('st-fat').textContent=v.fatType+'/'+v.cardType;"
+                   "document.getElementById('st-free').textContent=v.freeClusters;}catch(e){}}"
+                   "async function poll(){await tick();await stats();await info();}"
+                   "setInterval(poll,2000);poll();"
+                   // -- drag & drop upload --
+                   "const drop=document.getElementById('dropUpload');"
+                   "drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag')});"
+                   "drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));"
+                   "drop.addEventListener('drop',async e=>{e.preventDefault();drop.classList.remove('drag');"
+                   "const f=e.dataTransfer.files[0];if(!f)return;"
+                   "const fd=new FormData();fd.append('file',f);fd.append('dest','/');"
+                   "const r=await fetch('/upload',{method:'POST',body:fd});"
+                   "const t=await r.text();alert(t);});"
+                   "// search filter for the file table (client-side only)"
+                   "function filterTable(q){for(const row of document.querySelectorAll('table tbody tr')){"
+                   "row.style.display=row.textContent.toLowerCase().includes(q)?'':'none';}}"
+                   "const t=document.createElement('div');t.innerHTML='';"
                    "</script></body></html>",
-                   table, kExampleList, kExampleWrite, kExampleQuery, kExampleDir);
+                   kCss, table, kExampleList, kExampleWrite, kExampleQuery, kExampleDir);
   if (n < 0) n = 0;
   if ((size_t)n >= sizeof(buf)) n = (int)sizeof(buf) - 1;
   g_server.send(200, "text/html", buf);
@@ -340,10 +425,16 @@ static void handleList() {
   if (perPage < 1) perPage = 20;
   static char html[HTML_BUFSZ];
   int n = snprintf(html, sizeof(html),
-                   "<!DOCTYPE html><html><head><title>%s</title><style>"
-                   "body{font-family:sans-serif}table{border-collapse:collapse;width:100%%}"
-                   "th,td{border:1px solid #ddd;padding:6px}th{background:#f2f2f2}</style></head>"
-                   "<body><h1>%s</h1>", dir, dir);
+                   "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name=viewport content='width=device-width,initial-scale=1'>"
+                   "<title>Files in %s — Bridge Explorer</title>%s</head><body>"
+                   "<header class=site><div class=wrap><h1 style='margin:0'>📁 %s</h1><p style='margin:6px 0 0;opacity:.9'>Bridge 0x6E explorer · <a href='/' style='color:#fff;text-decoration:underline'>Home</a></p></div></header>"
+                   "<nav class=top><div class=wrap><a href='/'>Home</a><a href='/listSDCard?DIR=/'>Files</a>"
+                   "<a href='/api/status'>Status</a><a href='/api/info'>Card info</a></div></nav>"
+                   "<main class=wrap><div class=card><div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'>"
+                   "<h2 style='margin:0'>%s</h2>"
+                   "<input id=q placeholder='Search in this folder…' style='max-width:260px'>"
+                   "</div><div class=crumbs id=crumbs></div>",
+                   dir, kCss, dir, dir);
   if (n < 0) n = 0;
   char parent[MAX_PATH];
   dirOf(dir, parent, sizeof(parent));
@@ -355,7 +446,7 @@ static void handleList() {
   uint8_t total = g_bridge.listDir(dir, g_entries, MAX_ENTRIES);
   char row[512];
   snprintf(html + n, sizeof(html) - (size_t)n,
-           "<table><tr><th>Type</th><th>Delete</th><th>Name</th><th>Size</th></tr>");
+           "<table id=fileTable><thead><tr><th>Type</th><th>Delete</th><th>Name</th><th>Size</th></tr></thead><tbody>");
   n += (int)strlen(html + n);
   // Slice the single DirEntry page for the request.
   int startIdx = (page - 1) * perPage;
@@ -386,11 +477,23 @@ static void handleList() {
   int totalPages = (total + perPage - 1) / perPage;
   if (totalPages < 1) totalPages = 1;
   snprintf(html + n, sizeof(html) - (size_t)n,
-           "</table><div>Page %d of %d</div>"
-           "<p><form method='POST' action='/upload' enctype='multipart/form-data'>"
+           "</tbody></table><div class=crumbs>Page %d of %d</div>"
+           "<div class=drop id=dropUpload style='margin-top:12px'>Drop a file to upload into <b>%s</b></div>"
+           "<form method='POST' action='/upload' enctype='multipart/form-data' id=uploadForm>"
            "<input type='hidden' name='dest' value='%s'><input type='file' name='file'>"
-           "<button>Upload here</button></form></p></body></html>",
-           page, totalPages, dir);
+           "<button>Upload here</button></form>"
+           "<p style='color:var(--muted);font-size:13px'>Ctrl-click drag & drop uses the same /upload handler (fileName → dest + base)</p>"
+           "</main><div id=toast class=toast></div><script>"
+           "const q=document.getElementById('q');q.addEventListener('input',()=>{const v=q.value.toLowerCase();"
+           "for(const row of document.querySelectorAll('#fileTable tbody tr')){row.style.display=row.textContent.toLowerCase().includes(v)?'':'none';}});"
+           "const drop=document.getElementById('dropUpload');"
+           "drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag')});"
+           "drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));"
+           "drop.addEventListener('drop',async e=>{e.preventDefault();drop.classList.remove('drag');"
+           "const f=e.dataTransfer.files[0];if(!f)return;const fd=new FormData();fd.append('file',f);fd.append('dest','%s');"
+           "const r=await fetch('/upload',{method:'POST',body:fd});const t=await r.text();alert(t);});"
+           "</script></body></html>",
+           page, totalPages, dir, dir, dir);
   g_server.send(200, "text/html", html);
 }
 
