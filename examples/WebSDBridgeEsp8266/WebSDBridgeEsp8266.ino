@@ -14,6 +14,14 @@
 #define MAX_PATH 260
 #define MAX_ENTRIES 8
 #define IO_BUFSZ 128
+// Bus ceiling = lowest max among devices on the bus. Sole-device absolute
+// stability for ESP8266 (web path) is 400 kHz Fm: raw I2C tolerates 1 MHz
+// Fm+ at 160 MHz CPU (PASS D660AF09), but multipart web upload at 1 MHz
+// corrupted the stored file while 400 kHz was byte-identical. Bulk upload
+// therefore runs at 400 kHz; idle/other ops stay at 1 MHz (also clamped
+// to 400 kHz at 80 MHz CPU). Any added device caps the bus at its own max.
+#define I2C_IDLE_HZ 1000000
+#define I2C_UPLOAD_HZ 400000
 
 static I2CSDBridge g_bridge;
 static ESP8266WebServer g_server(80);
@@ -167,6 +175,9 @@ static void handleAppend() {
 static void handleUploadPiece() {
   HTTPUpload &up = g_server.upload();
   if (up.status == UPLOAD_FILE_START) {
+    // Drop to absolute-stable 400 kHz for bulk multipart upload (lowest-
+    // wins bus rule); restored in handleUploadPost.
+    g_bridge.begin(BRIDGE_ADDR, I2C_UPLOAD_HZ);
     char dest[MAX_PATH]; if (g_server.hasArg("dest")) copyArg("dest",dest,sizeof(dest)); else { dest[0]='/'; dest[1]='\0'; }
     (void)dest; // root only in this twin; dest respected by list form via hidden but startup uses /
     char base[MAX_PATH]; baseOf(up.filename.c_str(), base, sizeof(base));
@@ -181,9 +192,10 @@ static void handleUploadPiece() {
     Serial.printf("upload end %lu %s\n",(unsigned long)g_upload_bytes,g_upload_ok?"OK":"FAIL");
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     Serial.println("upload aborted"); if (g_upload) { fileClose(g_upload); g_upload=nullptr; } g_upload_ok=false;
+    g_bridge.begin(BRIDGE_ADDR, I2C_IDLE_HZ);
   }
 }
-static void handleUploadPost() { char msg[32]; snprintf(msg,sizeof(msg),"%s %lu",g_upload_ok?"OK":"FAIL",(unsigned long)g_upload_bytes); g_server.send(g_upload_ok?200:500,"text/plain",msg); }
+static void handleUploadPost() { char msg[32]; snprintf(msg,sizeof(msg),"%s %lu",g_upload_ok?"OK":"FAIL",(unsigned long)g_upload_bytes); g_bridge.begin(BRIDGE_ADDR, I2C_IDLE_HZ); g_server.send(g_upload_ok?200:500,"text/plain",msg); }
 static void handleDownload() { static char path[MAX_PATH]; if (g_server.hasArg("file")) copyArg("file",path,sizeof(path)); else copyUri(path,sizeof(path)); if (path[0]=='\0') { g_server.send(400,"text/plain","Missing file"); return; } bool dl = g_server.hasArg("download"); serveFile(path,dl); }
 static void handleNotFound() { static char uri[MAX_PATH]; copyUri(uri,sizeof(uri)); if (g_bridge.exists(uri)) { serveFile(uri,false); return; } char row[512]; snprintf(row,sizeof(row),"Not found: %s\nMethod: %s\nArgs: %d",uri,g_server.method()==HTTP_GET?"GET":"POST",(int)g_server.args()); g_server.send(404,"text/html",row); }
 
@@ -204,7 +216,7 @@ void setup() {
   while (WiFi.status()!=WL_CONNECTED && tries<40) { delay(500); Serial.print("."); tries++; }
   if (WiFi.status()==WL_CONNECTED) { Serial.println(); Serial.print("WiFi connected IP: "); Serial.println(WiFi.localIP()); } else Serial.println("\nWiFi failed");
   Wire.begin(0, 2);
-  if (!g_bridge.begin(BRIDGE_ADDR, 1000000)) Serial.println(F("Bridge begin FAILED @0x6E"));
+  if (!g_bridge.begin(BRIDGE_ADDR, I2C_IDLE_HZ)) Serial.println(F("Bridge begin FAILED @0x6E"));
   else { char v[24]; g_bridge.version(v,sizeof(v)); Serial.print("Bridge version: "); Serial.println(v); }
   g_server.on("/", handleRoot);
   g_server.on("/listSDCard", handleList);

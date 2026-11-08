@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.20] - 2026-11-08
+
+### Changed
+
+- **ESP8266 web upload pinned to stable 400 kHz** (`examples/WebSDBridgeEsp8266/`: `I2C_IDLE_HZ 1000000` / `I2C_UPLOAD_HZ 400000`, `bridge.begin` switch on `UPLOAD_FILE_START` → restore in `POST`/aborted). Raw I2C tolerates 1 MHz at 160 MHz CPU, but multipart web upload at 1 MHz corrupted the stored file (`edb913…`); at 400 kHz it is byte-identical (`fbbab289…`). Bus ceiling is lowest-max among devices on the bus — with only the SD bridge, absolute stability on ESP8266 web is 400 kHz; at 80 MHz CPU 1 MHz already clamps to 400 kHz. Measured 160 MHz: **13.5 KiB/s up / 12.6 KiB/s down** (vs 14.3 hash-bad at 1 MHz upload, 11.6 at 1 MHz down).
+
 ## [0.1.19] - 2026-11-08
 
 ### Added
