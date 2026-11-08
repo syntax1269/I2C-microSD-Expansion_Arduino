@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.16] - 2026-11-08
+
+### Fixed
+
+- **Explorer GUI (both `WebSDBridge` + `WebSDBridgeAsync`, flashed live on async @ 10.9.50.188):** tabs were white-on-`#e2e8f0` (generic `button{color:#fff}` leaking into `.tabs button`) → now `#c7d2fe` with dark text + `.active` indigo/white; `Files` starts active. `Actions`/`Code` panels were nested inside an unclosed `panel-files` div, so clicking them hid everything → added missing `</div>`; `showPanel(id,btn)` now toggles `.active`. Upload was duplicated (dead drop-box `fileInput` + separate `Choose File`/`Upload` form) → merged into one `<form>` wrapping the drop zone (`name=file` + `Upload to /` / `Upload here` submit, drag-drop fetch unchanged; list page likewise). `FAT / card` showed raw `32/3` → two lines via mapped `FAT12/16/32` + `SD1/SD2/SDHC` (SdFat `fatType() 12/16/32`, `card()->type() 0/1/2/3`). `Free space` now two lines (`free` / `total`) plus a gradient usage bar (`used%` from `freeBytes/totalBytes`). Sync list `row[512]→[1024]` kills the format-truncation warning. Zero warnings on both, `curl` HTML verified (`st-card/st-total/st-bar/tabB active`, single `Upload to /`, `</div><div id=panel-actions>` nest), upload `OK 8827 200` re-tested.
+
 ## [0.1.15] - 2026-11-08
 
 ### Fixed
