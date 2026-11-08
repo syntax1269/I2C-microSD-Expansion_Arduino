@@ -352,6 +352,7 @@ int I2CSDBridge::legacyOp(uint8_t cmd, const char *path, uint32_t *resultOut) {
   return err;
 }
 
+#ifndef BRIDGE_MINIMAL
 bool I2CSDBridge::mkdir(const char *path) {
   if (!validPath(path)) return false;
   return legacyOp(BRIDGE_CMD_MAKE_DIR, path, nullptr) == 0;
@@ -366,6 +367,7 @@ bool I2CSDBridge::remove(const char *path) {
   if (!validPath(path)) return false;
   return legacyOp(BRIDGE_CMD_REMOVE_FILE, path, nullptr) == 0;
 }
+#endif
 
 bool I2CSDBridge::exists(const char *path) {
   if (!validPath(path)) return false;
@@ -390,7 +392,7 @@ uint32_t I2CSDBridge::fileSize(const char *path) {
   return res;
 }
 
-#ifndef Tinyi2cStorage
+#if !defined(Tinyi2cStorage) && !defined(BRIDGE_MINIMAL)
 uint8_t I2CSDBridge::version(char *buf, uint8_t buflen) {
   if (!buf || buflen < 2) {
     _lastError = BRIDGE_INVALID;
@@ -655,7 +657,7 @@ uint8_t I2CSDBridge::listDir(const char *path, DirEntry *out, uint8_t outCap) {
   if (count > outCap) count = outCap;
   return count;
 }
-#endif  // !Tinyi2cStorage
+#endif  // !Tinyi2cStorage && !BRIDGE_MINIMAL
 
 bool I2CSDBridge::openAppend(const char *path) {
   if (!validPath(path)) return false;

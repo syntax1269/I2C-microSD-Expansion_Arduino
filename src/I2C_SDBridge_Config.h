@@ -23,6 +23,20 @@
 #define I2CSDBRIDGE_POLLS_BEFORE_CLOSE 0  // culled diagnostics
 #endif
 
+// BRIDGE_MINIMAL — sketch-compiled memory-optimized build for 328p (Nano/Uno).
+// Keeps only: begin, open("r"/"w"/"a"), fileRead/fileWrite/fileClose/fileSync,
+// fileSize/exists/isDirectory, lastError/fileOpen. Culls mkdir/rmdir/remove/
+// listDir/version/temperatureK/adcPA5/cardInfo/setClockTime/reboot/format
+// and buffers the write/read paths at 16/32 B for the AVR 32-B Wire slots.
+// Enable with -DBRIDGE_MINIMAL (or #define before #include). Tinyi2cStorage
+// remains the separate USI tiny variant.
+#ifdef BRIDGE_MINIMAL
+#undef I2CSDBRIDGE_CHUNK_BYTES
+#define I2CSDBRIDGE_CHUNK_BYTES 16
+#undef I2CSDBRIDGE_PATH_MAX
+#define I2CSDBRIDGE_PATH_MAX 31
+#endif
+
 // AVR 328p families (Nano/Uno, 2 KB SRAM): Arduino Wire hard-codes a 32-byte
 // TX/RX buffer that cannot grow at runtime. Every transaction is 1 cmd byte
 // + payload, so payload per transaction must be <= 31 bytes to stay inside

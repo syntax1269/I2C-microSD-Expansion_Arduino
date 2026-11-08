@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.26] - 2026-11-08
+
+### Added
+
+- **Memory-optimized `BRIDGE_MINIMAL` ifdef** (Nano/328P focus): keeps only `begin/openRead/openWrite/openAppend/write/read/sync/close/fileSize/exists/isDirectory/lastError/fileOpen` (+ `openFile`/`fileRead`/`fileWrite`/`fileClose`/`fileSync`), culls `mkdir/rmdir/remove/listDir/version/temperatureK/adcPA5/cardInfo/setClockTime/reboot/format`. Avr caps `CHUNK 16` / `PATH 31` apply. Enable via `-DBRIDGE_MINIMAL` (`pio -e nano_minimal`). Verified: `examples/NanoMinimal/MinimalNano.ino` (core-only) compiles **970 B RAM (47%) / 12 124 B flash** and passes **64 KB `D660AF09`** at 400 kHz (6666 ms write, 5794 ms read) with append/exists/isDirectory byte-identical.
+
 ## [0.1.25] - 2026-11-08
 
 ### Added

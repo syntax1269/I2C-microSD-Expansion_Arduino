@@ -49,13 +49,16 @@ class I2CSDBridge {
   bool sync();
   bool close();
 
-  // Legacy queries + dirs (M2).
+  // Legacy queries + dirs (M2). BRIDGE_MINIMAL keeps only exists/fileSize/
+  // isDirectory; mkdir/rmdir/remove are culled in that build (Tiny keeps them).
+#ifndef BRIDGE_MINIMAL
   bool mkdir(const char *path);
   bool rmdir(const char *path);
   bool remove(const char *path);
+#endif
   bool exists(const char *path);
   uint32_t fileSize(const char *path);
-#ifndef Tinyi2cStorage
+#if !defined(Tinyi2cStorage) && !defined(BRIDGE_MINIMAL)
   bool isDirectory(const char *path);
   uint8_t listDir(const char *path, DirEntry *out, uint8_t outCap);
   uint8_t version(char *buf, uint8_t buflen);
@@ -65,6 +68,8 @@ class I2CSDBridge {
   void setClockTime(uint8_t y, uint8_t mo, uint8_t d, uint8_t h, uint8_t mi, uint8_t s);
   void reboot();
   bool format(uint8_t mode = 0);
+#elif defined(BRIDGE_MINIMAL)
+  bool isDirectory(const char *path);
 #endif
 
   BridgeError lastError() const;
