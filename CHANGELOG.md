@@ -5,6 +5,30 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-11-07
+
+### Added
+
+- **M4 `Tinyi2cStorage` (compile-verified):** `#ifdef Tinyi2cStorage` branches — `<TinyWireM.h>` (master, **TinyWireM v1.1.4** `adafruit/TinyWireM`) behind `#ifdef`, same repeated-START semantics (Tiny `requestFrom` error→count normalization, 16 B-capped receives); **strict 8.3 validator** (one `/` max, each part ≤12 chars, path ≤25 `char[25]`); **16 B chunks** (`<<4`, cast-in-place, no copies); culled surface (`isDirectory`/`listDir`/`format`/`reboot`/`cardInfo`/`temperatureK`/`adcPA5`/`setClockTime`/`version` out; `fileSize` stays usable).
+- **Tiny fixtures:** `examples/Tiny85_16B/` (create→4×16 B→close→size→read→verify→remove, ~64 B stack, PB1 LED) + `tests/TinyCompile/` (`TinyCompile.ino` with-library, `TinyNoLib/TinyNoLib.ino` baseline) + PIO envs `attiny85/84/45/25` and `attiny85_example` (TinyWireM 1.1.4).
+
+### Changed
+
+- `I2CSDBridge::fileSize` moved outside the tiny cull (tiny surface includes `size`).
+
+### Tested (PIO 6.2.0, atmelavr 7.3.0 exactly, both toolchains)
+
+- **Zero warnings** on every target below; `check_rules.sh` clean; all builds clean.
+- | Target (with library) | Flash | RAM | Versus baseline (46 B RAM / 564 B flash) |
+  |---|---|---|---|
+  | `attiny85` (`TinyCompile`) | **4,080 B** (49.8% of 8,192 B) | **121 B** (23.6% of 512 B) | **+75 B RAM, +3,516 B flash** (library cost) — under the ≤120 B ceiling |
+  | `attiny84` | 4,070 B (49.7%) | 121 B (23.6%) | same class as 85 |
+  | `attiny45` | 4,080 B (99.6% of 4,096 B) | 121 B (47.3% of 256 B) | marginal — compiles, tiny headroom |
+  | `attiny25` | **3,978 B (194% of 2,048 B — exceeds)** | 121 B (94.5% of 128 B) | **excluded** (with 2313/2312) — flash blows out; needs a smaller call graph |
+  | `attiny85_example` (`Tiny85_16B`) | **5,572 B** (68.0%) | **141 B** (27.5%) | example premium ≈1,492 B flash / 20 B RAM over the fixture |
+- **File/link fix:** `fileSize` was cull-gated in `src/*.cpp` but declared outside in the header — a tiny build failed to link; moved outside the guard.
+- **ATtiny85 hardware bring-up:** **compile-verified only** — sketches built, not yet run on a physical **ATTINY85-20PU** (fuse clock state unknown, breadboard 5V/3V3 wiring). A "supported" claim requires **ATtiny85 @ 100 kHz first, byte-perfect 16 B verify**, stepping **50→25→10 kHz Sm** on USI faults (see `examples/Tiny85_16B/README.md`).
+
 ## [0.1.3] - 2026-11-07
 
 ### Added

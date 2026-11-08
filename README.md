@@ -6,6 +6,10 @@ Host-side Arduino library (`Wire` master) for the **ATtiny3224 I2C SD Card Bridg
 
 > Phase 3 — M0 scaffold. Empty library builds clean on both toolchains; protocol core lands in M1.
 
+## Tinyi2cStorage (Tier 3 — compile-verified, hardware pending)
+
+`#define Tinyi2cStorage` + **TinyWireM v1.1.4** master (USI, ≤100 kHz, Sm fallback 50/25/10 kHz): 8.3 only, one `/` max, 16 B cast-in-place chunks, curtailed surface (culled: `isDirectory`/`listDir`/`format`/`reboot`/`cardInfo`/`temperatureK`/`adcPA5`/`setClockTime`/`version`). ATtiny85 (PB0=SDA/PB2=SCL) is first hardware SKU; 84 compile-verified, 45 marginal, 25/2313/2312 excluded. Measured with-vs-without per SKU in `CHANGELOG.md` (85: 121 B RAM / 4,080 B flash, +75 B over baseline). Tier 3 is **compile-verified** — the "supported" claim needs **ATtiny85 @ ≤100 kHz hardware PASS** of `examples/Tiny85_16B` (see `examples/Tiny85_16B/README.md`).
+
 ## Quickstart
 
 ```cpp

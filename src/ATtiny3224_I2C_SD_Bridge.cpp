@@ -59,12 +59,32 @@ uint8_t I2CSDBridge::sendCmd(uint8_t cmd, const uint8_t *data, size_t len, bool 
 }
 
 size_t I2CSDBridge::receiveBytes(uint8_t *buf, size_t len) {
+#if defined(Tinyi2cStorage)
+  // TinyWireM.requestFrom(addr, qty) returns 0 on success (Wire returns count).
+  // Cap each request at 16 B (USI buffer-safe, 16 B tiny chunk).
+  size_t n = 0;
+  while (n < len) {
+    size_t remaining = len - n;
+    uint8_t req = (remaining > 16) ? 16 : (uint8_t)remaining;
+    uint8_t err = TinyWireM.requestFrom(_addr, req);
+    if (err != 0) break;
+    // Drain whatever is actually available.
+    size_t before = n;
+    while (TinyWireM.available() > 0) {
+      if (n >= len) break;
+      buf[n++] = (uint8_t)TinyWireM.read();
+    }
+    if (n == before) break;  // no progress (short bus response)
+  }
+  return n;
+#else
   size_t got = I2C_BUS.requestFrom((int)_addr, (int)len);
   size_t n = 0;
   while (I2C_BUS.available() && n < len && n < got) {
     buf[n++] = (uint8_t)I2C_BUS.read();
   }
   return n;
+#endif
 }
 
 // Wire error normalization (PHASE3.md §3.3). AVR/Pico/SAMD/esp core codes:
@@ -230,6 +250,8 @@ void I2CSDBridge::barrierIfGap() {
 // Path table (§3.3): firmware SdFat handles case/`/`/LFN; the library only
 // length-checks (no silent truncation). Valid: "DIR/FILE", "/DIR", trailing
 // "/" (directory), LFN <=259. Invalid: NULL/empty/overlong (no I2C sent).
+// Tinyi2cStorage: strict 8.3 only (FILENAME.EXT or DIR/FILENAME.EXT, one '/'
+// max, each component <=12 chars (8+dot+3), path <=24 incl. NUL=25).
 bool I2CSDBridge::validPath(const char *path) {
   if (!path || path[0] == '\0') {
     _lastError = BRIDGE_INVALID;
@@ -243,6 +265,45 @@ bool I2CSDBridge::validPath(const char *path) {
       return false;
     }
   }
+#if defined(Tinyi2cStorage)
+  // Strict 8.3, one '/' maximum, leading '/' rejected.
+  if (path[0] == '/') {
+    _lastError = BRIDGE_INVALID;
+    return false;
+  }
+  uint8_t slashes = 0;
+  uint8_t compLen = 0;
+  uint8_t dotSeen = 0;
+  for (size_t i = 0; i < n; i++) {
+    char c = path[i];
+    if (c == '/') {
+      if (compLen == 0) {
+        _lastError = BRIDGE_INVALID;
+        return false;  // empty component
+      }
+      slashes++;
+      if (slashes > 1) {
+        _lastError = BRIDGE_INVALID;
+        return false;  // more than one '/'
+      }
+      compLen = 0;
+      dotSeen = 0;
+    } else if (c == '.') {
+      compLen++;
+      dotSeen++;
+      if (compLen > 12 || dotSeen > 1) {
+        _lastError = BRIDGE_INVALID;
+        return false;
+      }
+    } else {
+      compLen++;
+      if (compLen > 12) {
+        _lastError = BRIDGE_INVALID;
+        return false;  // 8.3 component too long (8+dot+3)
+      }
+    }
+  }
+#endif
   return true;
 }
 
@@ -316,6 +377,7 @@ bool I2CSDBridge::isDirectory(const char *path) {
   if (legacyOp(BRIDGE_CMD_IS_DIRECTORY, path, &res) != 0) return false;
   return res == 1;
 }
+#endif
 
 uint32_t I2CSDBridge::fileSize(const char *path) {
   if (!validPath(path)) return 0;
@@ -324,6 +386,7 @@ uint32_t I2CSDBridge::fileSize(const char *path) {
   return res;
 }
 
+#ifndef Tinyi2cStorage
 uint8_t I2CSDBridge::version(char *buf, uint8_t buflen) {
   if (!buf || buflen < 2) {
     _lastError = BRIDGE_INVALID;

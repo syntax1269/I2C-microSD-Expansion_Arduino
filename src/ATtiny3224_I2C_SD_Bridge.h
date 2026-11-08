@@ -54,9 +54,9 @@ class I2CSDBridge {
   bool rmdir(const char *path);
   bool remove(const char *path);
   bool exists(const char *path);
+  uint32_t fileSize(const char *path);
 #ifndef Tinyi2cStorage
   bool isDirectory(const char *path);
-  uint32_t fileSize(const char *path);
   uint8_t listDir(const char *path, DirEntry *out, uint8_t outCap);
   uint8_t version(char *buf, uint8_t buflen);
   uint16_t temperatureK();

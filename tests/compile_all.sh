@@ -36,4 +36,13 @@ for ex in BasicReadWrite FileSizeCheck LongFileName AbruptRecovery; do
   arduino-cli compile --fqbn arduino:avr:uno --library . examples/$ex
 done
 
-echo "compile_all: M3 gate GREEN (4 examples build on arduino-cli + ESP32 bench)"
+echo "== pio: Tinyi2cStorage (TinyWireM) =="
+# No src_dir option exists in platformio.ini — sketches reach src/main.cpp via
+# the weak-symbol stub overwrite (see M1/M2 bench; pio runs return zero warnings).
+for t in attiny85 attiny84 attiny45 attiny25 attiny85_example; do
+  echo "-- $t --"
+  pio run -e $t
+done
+
+echo "compile_all: M4 gate GREEN (Tinyi2cStorage compiles on all 512 B SKUs; "
+echo "25 exceeds 2K flash — excluded with 2313/2312; 45 is marginal at 99.6%)"

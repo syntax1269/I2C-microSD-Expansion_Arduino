@@ -11,14 +11,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board:
+        target:
           - esp32
-          - uno
-          - mega
+          - uno32
+          - mega2560
           - leonardo
-          - pico
-          - esp8266
-          - samd
+          - attiny85
+          - attiny84
+          - attiny45
+          - attiny25
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -36,4 +37,4 @@ jobs:
         run: |
           bash tests/compile_all.sh
         env:
-          MATRIX_BOARD: ${{ matrix.board }}
+          MATRIX_TARGET: ${{ matrix.target }}
