@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.10] - 2026-11-07
+
+### Fixed
+
+- **Explorer tabs/stats live (again, fully):** `HTML_BUFSZ` grew past the modern Chrome/JS so `<script>` + `</body></html>` now actually ship; `copyArg`/`copyUri` keep the framework text alive during the copy. New 5th stat = **Die temperature** (`GET /api/temp` → `{"kelvin":286,"celsius":13}`).
+
 ## [0.1.9] - 2026-11-07
 
 ### Changed

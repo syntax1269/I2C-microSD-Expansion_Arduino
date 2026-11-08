@@ -301,7 +301,7 @@ static void handleRoot() {
   uint8_t count = g_bridge.listDir(dir, g_entries, MAX_ENTRIES);
   char table[4096];
   int tn = snprintf(table, sizeof(table),
-                    "<table><tr><th>Type</th><th>Name</th><th>Size</th></tr>");
+                    "<table id=fileTable><thead><tr><th>Type</th><th>Name</th><th>Size</th></tr></thead><tbody>");
   if (tn < 0) tn = 0;
   for (uint8_t i = 0; i < count; i++) {
     char entry[MAX_PATH];
@@ -317,7 +317,7 @@ static void handleRoot() {
     tn += k;
     if ((size_t)tn >= sizeof(table)) break;
   }
-  snprintf(table + tn, sizeof(table) - (size_t)tn, "</table>");
+  snprintf(table + tn, sizeof(table) - (size_t)tn, "</tbody></table>");
   int n = snprintf(buf, sizeof(buf),
                    "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name=viewport content='width=device-width,initial-scale=1'>"
                    "<title>Bridge Explorer — ATtiny3224</title>%s</head><body>"
@@ -344,6 +344,9 @@ static void handleRoot() {
                    "<button onclick=\"showPanel('code')\">💻 Code examples</button></div>"
                    // -- Panel: Files --
                    "<div id=panel-files class=panel><h2>📁 Browse files <span class=badge>/</span></h2>"
+                   "<div style='display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0'>"
+                   "<input id=qRoot placeholder='Search files…' oninput=\"filterTable(this.value)\">"
+                   "<button class=ghost onclick=\"location.href='/listSDCard?DIR=/'\">↗ Full explorer</button></div>"
                    "<div class=crumbs><span>/</span></div>"
                    "%s"
                    "<div class=drop id=dropUpload><input type='file' id=fileInput> drop or pick a file to upload to /</div>"
