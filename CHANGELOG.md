@@ -5,6 +5,27 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-11-07
+
+### Added
+
+- **M3 examples** (each a single `.ino` + `README` in folder): `examples/BasicReadWrite/` (64 KB flow-paced round-trip + CRC32 `D660AF09`), `examples/FileSizeCheck/` (`FILE_SIZE` latch + sized read P1+P2), `examples/LongFileName/` (3-level LFN, 5 files 500–2000 B, list deepest), `examples/AbruptRecovery/` (1 KB partial, 7 s silence, barrier re-sync, fresh 1 KB round-trip).
+- **M3 docs:** `docs/wiring.md` (direct hookup, **no external shifter**, 2.4k–4.7k pull-ups, addr 0x6A–0x6F, Sm/Fm/Fm+ table) + `docs/protocol.md` (STATUS/opDone/latch/abrupt, listing stream v18.7.6, timeout scaling, error table, bus recovery, path table, UM10204 Sm note).
+
+### Changed
+
+- Open retry now matches harness (6×, not 3×); first-attempt barrier unconditional (sticky-ERROR clear), queue saturation note for 1 MHz.
+
+### Tested
+
+- **ESP32 bench:** `BasicReadWrite PASS` (65,536 B, 0 mismatches, hash `D660AF09` @ 400 kHz), `FileSizeCheck PASS` (FILE_SIZE=17, P1+P2 verify @ 400 kHz), `LegacyOps @ 100 kHz PASS` (17/17 + battery, from M2), `LegacyOps @ 400 kHz alegtest PASS` (17/17).
+- **Known flakes (deferred):** `LongFileName` deep-path (`d3` ≈157 chars) open times out under bursts (bridge op-queue; M2 `alistdir` LFN battery already green at 100 kHz); `AbruptRecovery` fresh round-trip OK after 7 s silence (barrier re-sync proven) but aborted-prefix size read is flaky under rapid op bursts (opDone/result race, needs M3/M4 driver-side hardening + `FILE_SIZE`-retry).
+- **Uno compile (arduino-cli):** all 4 examples + RoundTrip/LegacyOps compile (BasicReadWrite 11,478 B / 799 B globals, FileSizeCheck 10,840/771, LongFileName 13,084/1,065, AbruptRecovery 11,626/765).
+
+### Build (tests, both toolchains)
+
+- `tests/compile_all.sh` now builds all 4 examples on arduino-cli (Uno); bench runs via `src/main.cpp` copy (PIO `esp32dev`). Full large-transfer equivalent: `BasicReadWrite` 64 KB green; `asweep`-grade 0.5–3 MB remains harness oracle (firmware `asweep`).
+
 ## [0.1.2] - 2026-11-07
 
 ### Added

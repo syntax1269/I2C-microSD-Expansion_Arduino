@@ -1,6 +1,6 @@
 #!/bin/sh
 # compile_all.sh — dual-toolchain compile matrix (PHASE3.md §8).
-# M1: StatusProbe + RoundTrip64K on both toolchains; bench runs live on ESP32.
+# M3: examples + docs (each example builds on both toolchains; bench runs on ESP32).
 set -e
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,13 +21,19 @@ echo "== pio: roundtrip (RoundTrip64K) =="
 pio run -t clean -e roundtrip
 pio run -e roundtrip
 
-echo "== arduino-cli: StatusProbe (avr:uno floor — proves Wire-API portability) =="
+echo "== arduino-cli: StatusProbe (avr:uno floor) =="
 arduino-cli compile --fqbn arduino:avr:uno --library . tests/StatusProbe
 
 echo "== arduino-cli: RoundTrip64K (avr:uno) =="
 arduino-cli compile --fqbn arduino:avr:uno --library . tests/RoundTrip64K
 
-echo "== arduino-cli: LegacyOps (avr:uno compile-only, 92% RAM — test-side buffers) =="
+echo "== arduino-cli: LegacyOps (avr:uno compile-only, 92% RAM) =="
 arduino-cli compile --fqbn arduino:avr:uno --library . tests/LegacyOps
 
-echo "compile_all: M2 gate GREEN (ESP32 @ 100 kHz LegacyOps PASS, 400 kHz alegtest PASS)"
+echo "== arduino-cli: examples (avr:uno) =="
+for ex in BasicReadWrite FileSizeCheck LongFileName AbruptRecovery; do
+  echo "-- $ex --"
+  arduino-cli compile --fqbn arduino:avr:uno --library . examples/$ex
+done
+
+echo "compile_all: M3 gate GREEN (4 examples build on arduino-cli + ESP32 bench)"

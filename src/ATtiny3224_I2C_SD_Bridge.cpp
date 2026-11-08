@@ -625,10 +625,7 @@ bool I2CSDBridge::openWrite(const char *path) {
   if (!validPath(path)) return false;
   _appendMode = false;
   for (int attempt = 0; attempt < 6; attempt++) {
-    // Barrier only after a bus gap — normal back-to-back opens skip it so the
-    // worker queue stays shallow at 1 MHz (first-open-after-mkdir flake).
-    if (attempt == 0) barrierIfGap();
-    else (void)barrierCloseFlush();
+    (void)barrierCloseFlush();
     StatusFrame before;
     uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
 
@@ -671,8 +668,7 @@ bool I2CSDBridge::openRead(const char *path) {
   if (!validPath(path)) return false;
   _appendMode = false;
   for (int attempt = 0; attempt < 6; attempt++) {
-    if (attempt == 0) barrierIfGap();
-    else (void)barrierCloseFlush();
+    (void)barrierCloseFlush();
     StatusFrame before;
     uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
 
