@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.15] - 2026-11-08
+
+### Fixed
+
+- **Async download was 3.56 KiB/s — uncapped fill brings it to 10.0 KiB/s.** Investigation (ESPAsyncWebServer `WebResponses.cpp` + AsyncTCP `AsyncTCP.cpp`): `AsyncAbstractResponse::_ack` fills `space = tcp_sndbuf(_pcb)` per ACK/poll and defers while `_in_flight > space`; `CONFIG_ASYNC_TCP_POLL_TIMER 1` on a 2 Hz coarse timer polls at ~0.5 s. Capping the filler at 512 B wasted ~2/3 of every window → one ACK RTT per 512 B = 140 ms/fill. Now `want = maxLen` (full window). Small controls: 8,827 B PNG 3,509 → **13,296 B/s**; 1 MB 287 s → **102 s (10.0 KiB/s, hash-matched)**. Remaining gap to sync (14.7 KiB/s) is TCP-window/ACK serialization vs the bridge's own 128 B `txAvail` staging + 10 ms `STATUS` poll per I2C hop — per-fill cost now amortized, not removed.
+
 ## [0.1.14] - 2026-11-07
 
 ### Fixed

@@ -235,10 +235,13 @@ static void serveFile(AsyncWebServerRequest *req, const char *path, bool downloa
         // 128 B I2C hop per fill; never delay/yield waiting for TCP space
         // — the engine re-calls us when space frees.
         esp_task_wdt_reset();
-        // 512 B per fill (was 128): one TCP window then covers 4 I2C hops
-        // instead of one, amortizing AsyncTCP ACK latency. Still one
-        // short slice in async_tcp (< ~100 ms at 1 MHz), watchdog-safe.
-        size_t want = maxLen > 512 ? 512 : maxLen;
+        // Use the full window the engine offers (typically tcp_sndbuf).
+        // Capping at 512 wasted ~2/3 of every window and forced one ACK
+        // round-trip per 512 B — the 3.56 KiB/s bottleneck.
+        // fileRead(>128) still chunks internally on txAvail, so one fill
+        // may take ~150 ms worst-case — still watchdog-safe per slice
+        // because each STATUS poll is <=10 ms and we feed per fill.
+        size_t want = maxLen;
         size_t remain = (size_t)sz - index;
         if (want > remain) want = remain;
         if (want == 0) return 0;
