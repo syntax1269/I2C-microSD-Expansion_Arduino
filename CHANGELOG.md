@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.13] - 2026-11-07
+
+### Added
+
+- **`examples/WebSDBridgeAsync/`** — Explorer GUI twin on **ESPAsyncWebServer + AsyncTCP** (`ESP32Async/ESPAsyncWebServer@3.6.0` + `ESP32Async/AsyncTCP@3.3.2`, `platformio.ini` `[env:esp32async]`, `pio run -e esp32async`). Same endpoints/GUI/I2C 1 MHz/°F as the sync twin; `dest` rides as `?dest=` because Async parses multipart fields after the file part. Download uses `beginResponseStream` + `stream->write()` (AsyncTCP drops a vanished client instead of needing the sync 200 ms guard). Compiles SUCCESS, zero warnings, **87,832 B RAM / 1,129,547 B flash (86%)**. `examples/WebSDBridgeAsync/README.md` documents the sync-vs-async mapping so either tree is a drop-in.
+
 ## [0.1.12] - 2026-11-07
 
 ### Changed
