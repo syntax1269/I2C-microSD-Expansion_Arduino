@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.11] - 2026-11-07
+
+### Added
+
+- **M5 Tier-2 compile matrix (PIO, BasicReadWrite):** `uno` **799 B / 11,390 B (35%)**, `mega2560` **799 B / 12,140 B**, `leonardo` **762 B / 13,454 B**, `esp8266` **28,984 B / 273,307 B**, `pico` (RP2040) **41,640 B / 4,058 B**, `samd` (Zero) **3,864 B / 19,052 B** — all **SUCCESS** with zero warnings.
+
 ## [0.1.10] - 2026-11-07
 
 ### Fixed
