@@ -5,6 +5,18 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.14] - 2026-11-07
+
+### Fixed
+
+- **Async download starved `async_tcp` (task_wdt → reboot):** the first twin used a blocking `beginResponseStream` + `stream->write` loop inside the handler, occupying the TCP task for minutes. Two-shell capture (S1 Serial + S2 curl kill of 5.6 MB) proved the watchdog fire (`async_tcp (CPU 0/1)`, `Backtrace … CORRUPTED`, `SW_CPU_RESET`). Rewrote `serveFile` to the docs' **callback response** (`beginResponse(mime, sz, [f, sz]...)` — one 512 B I2C hop per fill, handler returns immediately, `fileClose` at EOF, next open barriers after an abort). Added `esp_task_wdt_reset()` per fill and per upload chunk.
+
+### Tested (ESP32 @ 1 MHz, DHCP 10.9.50.188, two shells: S1 Serial COM4 + S2 curl)
+
+- **Abort (5.6 MB `/VisualStudioSetup.exe`, kill after 3 s):** probe `api/status` returns immediately `rc 0`, no `task_wdt`, no reboot — twice (512 B fill). Bridge recovers on next `openFile` barrier (`state 4/txAvail 128` → `state 5` after next download).
+- **1 MB up:** `OK 1048576` in **49.25 s → 20.8 KiB/s** (sync twin: 19.0 KiB/s).
+- **1 MB down:** `1048576 B` in **287.4 s → 3.56 KiB/s (3648 B/s)**, SHA256 `fbbab289…` matches upload — byte-identical. Slower than sync (14.7 KiB/s) by ~4×: each fill pays one STATUS poll + one TCP-window wait. Tradeoff documented in `WebSDBridgeAsync/README.md`: async buys abort-safety + concurrent accepts, sync buys raw throughput on a single I2C serializer.
+
 ## [0.1.13] - 2026-11-07
 
 ### Added

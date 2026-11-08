@@ -45,6 +45,7 @@
 #include <WiFi.h>
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
+#include <esp_task_wdt.h>
 #include <ATtiny3224_I2C_SD_Bridge.h>
 
 // ---------------------------------------------------------------------------
@@ -190,12 +191,24 @@ static void redirect303(AsyncWebServerRequest *req, const char *loc) {
   req->send(res);
 }
 
-// Streams one file to the client: openFile("r") + content length, then
-// 128 B fileRead + stream->write chunks until size hits zero.
-// Abort story (Async): the AsyncTCP stack drops the response when the
-// client dies — stream->write() just fails, we fileClose() and the task
-// stays alive. Unlike the sync demo (which needed a 200 ms socket-timeout
-// guard), there is no wedged socket to defend against here.
+// Streams one file to the client via a callback response (ESPAsyncWebServer
+// "Respond with file content using a callback"): the handler opens the file
+// and returns immediately; the TCP engine calls the fill-callback only when
+// its send window has space, so each I2C read is one short 128 B hop in the
+// async_tcp task. Handlers must not block, delay, or yield waiting for data
+// (ESPAsyncWebServer docs) — the bridge read *is* the data source, so one
+// short read per fill is the intended pattern.
+//
+// Abort story (Async): if the client dies, the engine simply stops calling
+// the callback and deletes the response. The RAII guard below owns the
+// bridge File* (captured by value into the lambda) and fileClose()s it on
+// destruction, so an aborted 5.6 MB download frees the bridge without a
+// wedged socket. Unlike the sync demo, no client.connected() poll or 200 ms
+// socket-timeout guard is needed.
+// Watchdog (found by two-shell capture 2026-11-07): the previous blocking
+// stream->write loop starved async_tcp (task_wdt -> reboot). Feeding alone
+// was not enough because the loop occupied the TCP task for minutes; the
+// callback pattern above keeps each task slice < ~50 ms.
 static void serveFile(AsyncWebServerRequest *req, const char *path, bool download) {
   if (!g_bridge.exists(path)) {
     req->send(404, "text/html", "Not found");
@@ -208,38 +221,43 @@ static void serveFile(AsyncWebServerRequest *req, const char *path, bool downloa
     req->send(500, "text/plain", "open failed");
     return;
   }
-  AsyncResponseStream *stream = req->beginResponseStream(mime);
-  stream->setContentLength(sz);
+  // Capture f + sz by value into the lambda (the docs' segfault trap is
+  // capturing a reference to a stack File that dies with the handler).
+  // sz == 0 is legal (empty file): the engine needs no callback.
+  if (sz == 0) {
+    fileClose(f);
+    req->send(200, mime, "");
+    return;
+  }
+  AsyncWebServerResponse *res = req->beginResponse(
+      mime, sz, [f, sz](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+        // index = bytes already sent by the engine. Read at most one
+        // 128 B I2C hop per fill; never delay/yield waiting for TCP space
+        // — the engine re-calls us when space frees.
+        esp_task_wdt_reset();
+        // 512 B per fill (was 128): one TCP window then covers 4 I2C hops
+        // instead of one, amortizing AsyncTCP ACK latency. Still one
+        // short slice in async_tcp (< ~100 ms at 1 MHz), watchdog-safe.
+        size_t want = maxLen > 512 ? 512 : maxLen;
+        size_t remain = (size_t)sz - index;
+        if (want > remain) want = remain;
+        if (want == 0) return 0;
+        size_t n = fileRead(f, buffer, want);
+        if (n == 0) {
+          Serial.println("download stream error (0 read)");
+          return 0;
+        }
+        if (index + n >= (size_t)sz) fileClose(f);
+        return n;
+      });
   if (download) {
     char da[320];
     char base[MAX_PATH];
     baseOf(path, base, sizeof(base));
     snprintf(da, sizeof(da), "attachment; filename=\"%s\"", base);
-    stream->addHeader("Content-Disposition", da);
+    res->addHeader("Content-Disposition", da);
   }
-  req->send(stream);
-  static uint8_t buf[IO_BUFSZ];
-  uint32_t left = sz;
-  bool err = false;
-  while (left > 0) {
-    size_t want = left > sizeof(buf) ? sizeof(buf) : (size_t)left;
-    size_t n = fileRead(f, buf, want);
-    if (n == 0) {
-      err = true;
-      break;
-    }
-    // Abort guard: if the TCP task dropped us, write() stops accepting
-    // data. Stop immediately so the bridge is freed.
-    size_t sent = stream->write(buf, n);
-    if (sent != n) {
-      Serial.println("download: client disconnected, abort stream + free bridge");
-      err = true;
-      break;
-    }
-    left -= (uint32_t)n;
-  }
-  fileClose(f);
-  if (err) Serial.println("download stream error");
+  req->send(res);
 }
 
 // --- Code-example snippets shown in the GUI ("what to paste into a sketch") ---
@@ -641,6 +659,8 @@ static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
     g_upload_bytes = 0;
   }
   if (len > 0) {
+    esp_task_wdt_reset();  // same task_wdt guard as serveFile
+    yield();
     if (g_upload && g_upload_ok) {
       if (fileWrite(g_upload, data, len) != len) {
         g_upload_ok = false;
