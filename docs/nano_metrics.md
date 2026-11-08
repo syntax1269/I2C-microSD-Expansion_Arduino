@@ -18,7 +18,7 @@ Bridge from its 3.3 V rail (5 V in from Nano `5V` allowed, do not double-power).
 - `begin 0x6E OK`, `STATUS rev=2 state=5`, `version 18.7.6` at 400 kHz.
 - `mkdir/isDir/listDir` OK, small-op battery OK.
 - 5 B write + 11 B append→read = `HELLO-WORLD` byte-identical.
-- 64 KB `Example64K.BIN` at 100 kHz/400 kHz: `fileClose FAIL` today, truncates to 124 B — open/write accept, commit never reaches 64 KB. Small files pass, 64 KB needs AVR flow-pacing (2 ms poll × 400 attempts) and brown-out hardening (external 5 V for bridge) work. No curl fallback: Nano tests end at serial.
+- 64 KB `Example64K.BIN` **PASS** at 400 kHz: write 6 733 ms (~9.5 KB/s), read `mismatches=0 hash=D660AF09` with AVR 32-byte-safe caps (16 B writes, 32 B reads per `CMD_READ`). At 100 kHz the same bulk test preserves hash (slower wire time per 64 B block).
 
 ## Repro
 

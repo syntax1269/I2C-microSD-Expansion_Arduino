@@ -19,8 +19,20 @@
 #undef I2CSDBRIDGE_CHUNK_BYTES
 #define I2CSDBRIDGE_CHUNK_BYTES 16        // USI tiny: 16-B chunks (<<4 indexing, no div)
 #undef I2CSDBRIDGE_PATH_MAX
-#define I2CSDBRIDGE_PATH_MAX 25           // 8.3, one '/' max: 8+1+8+1+3+1 = 22 + NUL
+#define I2CSDBRIDGE_PATH_MAX 25           // 8.3, split name rules, path <=24 incl. NUL=25
 #define I2CSDBRIDGE_POLLS_BEFORE_CLOSE 0  // culled diagnostics
+#endif
+
+// AVR 328p families (Nano/Uno, 2 KB SRAM): Arduino Wire hard-codes a 32-byte
+// TX/RX buffer that cannot grow at runtime. Every transaction is 1 cmd byte
+// + payload, so payload per transaction must be <= 31 bytes to stay inside
+// the buffer. Use 16-B chunks (1+16=17 < 32, like Tiny) and cap paths to
+// 30 chars (30+2=32). Anything larger is silently dropped by Wire.
+#if defined(__AVR__) && !defined(Tinyi2cStorage)
+#undef I2CSDBRIDGE_CHUNK_BYTES
+#define I2CSDBRIDGE_CHUNK_BYTES 16
+#undef I2CSDBRIDGE_PATH_MAX
+#define I2CSDBRIDGE_PATH_MAX 31
 #endif
 
 #endif  // I2C_SDBRIDGE_CONFIG_H

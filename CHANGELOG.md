@@ -5,6 +5,18 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.24] - 2026-11-08
+
+### Fixed
+
+- **328p AVR Wire 32-byte buffer (Nano):** transactions >32 B silently truncate on AVR `Wire`, so 64 B write chunks lost bytes (256 B → 124 B) and 128 B reads mismatched. Now AVR caps writes at 16 B (1+16≤32) and reads at 32 B per `CMD_READ` and caps `listDir` drains at 32 B. Small-file ops unchanged; 64 KB round-trip now **PASS** on Nano at 400 kHz (6 733 ms write, `D660AF09`, 0 mismatches) and `HELLO-WORLD` append→read byte-identical. Streaming read-back already validates per-chunk against the known pattern (never stores the file).
+
+## [0.1.23] - 2026-11-08
+
+### Fixed
+
+- **328p Wire 32-byte limit:** Arduino AVR `Wire` hard-codes a 32-byte TX/RX buffer that cannot grow at runtime; any transaction >32 bytes silently truncates. `I2C_SDBridge_Config.h` now drops AVR (`__AVR__`, non-tiny) to `CHUNK_BYTES 16` (1 cmd + 16 = 17 ≤32) and `PATH_MAX 31` (30 chars + NUL, so `path+2 ≤32`), mirroring Tiny. `receiveBytes` loops in ≤32 B `requestFrom` sub-requests on AVR instead of one oversize call. Read-back stays streaming (128 B caller buffer, pattern-validated per chunk, never stores the file). Small-file Nano writes that previously truncated to 124 B at 256 B now complete; 64 KB still passes end-to-end (slower, expected).
+
 ## [0.1.22] - 2026-11-08
 
 ### Added

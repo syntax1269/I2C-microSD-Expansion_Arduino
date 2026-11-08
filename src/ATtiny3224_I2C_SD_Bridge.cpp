@@ -571,6 +571,9 @@ uint8_t I2CSDBridge::listDir(const char *path, DirEntry *out, uint8_t outCap) {
         break;
       }
       size_t want = st.txAvail > sizeof(drain) ? sizeof(drain) : st.txAvail;
+#if defined(__AVR__) && !defined(Tinyi2cStorage)
+      if (want > 32) want = 32;
+#endif
       size_t n = receiveBytes(drain, want);
       for (size_t i = 0; i < n && !finished; i++) {
         uint8_t cb = drain[i];
@@ -873,6 +876,12 @@ size_t I2CSDBridge::read(uint8_t *buf, size_t len) {
       size_t want = st.txAvail;
       size_t remain = len - got;
       if (want > remain) want = remain;
+#if defined(__AVR__) && !defined(Tinyi2cStorage)
+      // AVR receive buffer is 32 bytes. One CMD_READ drains one 32-B
+      // transaction; a STOP after 32 bytes discards the rest of the
+      // 128-B bridge block, so never ask for more than 32 per command.
+      if (want > 32) want = 32;
+#endif
       if (want == 0) continue;
       size_t n = receiveBytes(buf + got, want);
       got += n;
