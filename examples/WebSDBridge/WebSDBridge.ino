@@ -72,7 +72,7 @@
 #define MAX_PATH 260
 #define MAX_ENTRIES 16          // one listing page fits in g_entries
 #define IO_BUFSZ 128            // one HTTP chunk == one bridge TX drain
-#define HTML_BUFSZ 8192         // largest single HTML page we ever build
+#define HTML_BUFSZ 16384        // largest single HTML page we ever build
 
 // Global driver + HTTP server. `static` keeps construction order sane on ESP32.
 static I2CSDBridge g_bridge;
@@ -91,10 +91,11 @@ static DirEntry g_entries[MAX_ENTRIES];
 // text; we copy it out char-by-char here so the temporary can die immediately
 // (the sketch never stores heap text).
 static void copyArg(const char *key, char *dst, size_t cap) {
-  const char *s = g_server.arg(key).c_str();
+  auto s = g_server.arg(key);
+  const char *p = s.c_str();
   size_t n = 0;
-  while (n + 1 < cap && s[n] != '\0') {
-    dst[n] = s[n];
+  while (n + 1 < cap && p[n] != '\0') {
+    dst[n] = p[n];
     n++;
   }
   dst[n] = '\0';
@@ -103,10 +104,11 @@ static void copyArg(const char *key, char *dst, size_t cap) {
 // Copies the request URI likewise. `const char*` is only valid until the next
 // framework call, so we never keep a pointer across handler code.
 static void copyUri(char *dst, size_t cap) {
-  const char *s = g_server.uri().c_str();
+  auto s = g_server.uri();
+  const char *p = s.c_str();
   size_t n = 0;
-  while (n + 1 < cap && s[n] != '\0') {
-    dst[n] = s[n];
+  while (n + 1 < cap && p[n] != '\0') {
+    dst[n] = p[n];
     n++;
   }
   dst[n] = '\0';
@@ -335,6 +337,7 @@ static void handleRoot() {
                    "<div class=stat><b id=st-fat>—</b><span>FAT / card</span></div>"
                    "<div class=stat><b id=st-free>—</b><span>Free clusters</span></div>"
                    "<div class=stat><b id=st-state>—</b><span>STATUS state</span></div>"
+                   "<div class=stat><b id=st-temp>—</b><span>Die temperature (K / °C)</span></div>"
                    "</section>"
                    "<div class=tabs><button onclick=\"showPanel('files')\">📁 Files</button>"
                    "<button onclick=\"showPanel('actions')\">⚙️ Actions</button>"
@@ -386,7 +389,9 @@ static void handleRoot() {
                    "async function info(){try{const v=await (await fetch('/api/info')).json();"
                    "document.getElementById('st-fat').textContent=v.fatType+'/'+v.cardType;"
                    "document.getElementById('st-free').textContent=v.freeClusters;}catch(e){}}"
-                   "async function poll(){await tick();await stats();await info();}"
+                   "async function temp(){try{const v=await (await fetch('/api/temp')).json();"
+                   "document.getElementById('st-temp').textContent=v.kelvin+' K / '+(v.kelvin-273.15).toFixed(1)+' °C';}catch(e){}}"
+                   "async function poll(){await tick();await stats();await info();await temp();}"
                    "setInterval(poll,2000);poll();"
                    // -- drag & drop upload --
                    "const drop=document.getElementById('dropUpload');"
@@ -711,6 +716,14 @@ static void handleApiInfo() {
   g_server.send(200, "application/json", b);
 }
 
+static void handleApiTemp() {
+  uint16_t k = g_bridge.temperatureK();
+  char b[64];
+  snprintf(b, sizeof(b), "{\"kelvin\":%u,\"celsius\":%d}", (unsigned)k,
+           (int)k - 273);
+  g_server.send(200, "application/json", b);
+}
+
 static void handleApiSize() {
   char path[MAX_PATH];
   copyArg("file", path, sizeof(path));
@@ -799,6 +812,7 @@ void setup() {
   g_server.on("/api/status", handleApiStatus);
   g_server.on("/api/version", handleApiVersion);
   g_server.on("/api/info", handleApiInfo);
+  g_server.on("/api/temp", handleApiTemp);
   g_server.on("/api/size", handleApiSize);
   g_server.on("/api/exists", handleApiExists);
   g_server.on("/api/list", handleApiList);
