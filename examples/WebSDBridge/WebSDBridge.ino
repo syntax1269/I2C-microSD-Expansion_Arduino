@@ -335,7 +335,7 @@ static void handleRoot() {
                    "<section class=grid id=stats>"
                    "<div class=stat><b id=st-version>—</b><span>Bridge version (0x0F)</span></div>"
                    "<div class=stat><b id=st-fat>—</b><span>FAT / card</span></div>"
-                   "<div class=stat><b id=st-free>—</b><span>Free clusters</span></div>"
+                   "<div class=stat><b id=st-free>—</b><span>Free space</span></div>"
                    "<div class=stat><b id=st-state>—</b><span>STATUS state</span></div>"
                    "<div class=stat><b id=st-temp>—</b><span>Die temperature (K / °C)</span></div>"
                    "</section>"
@@ -388,7 +388,8 @@ static void handleRoot() {
                    "document.getElementById('st-version').textContent=v.version;}catch(e){}}"
                    "async function info(){try{const v=await (await fetch('/api/info')).json();"
                    "document.getElementById('st-fat').textContent=v.fatType+'/'+v.cardType;"
-                   "document.getElementById('st-free').textContent=v.freeClusters;}catch(e){}}"
+                   "const gb=v.freeBytes/1073741824, mb=v.freeBytes/1048576;"
+                   "document.getElementById('st-free').textContent=gb>=1?gb.toFixed(2)+' GB':mb.toFixed(1)+' MB';}catch(e){}}"
                    "async function temp(){try{const v=await (await fetch('/api/temp')).json();"
                    "document.getElementById('st-temp').textContent=v.kelvin+' K / '+(v.kelvin-273.15).toFixed(1)+' °C';}catch(e){}}"
                    "async function poll(){await tick();await stats();await info();await temp();}"
@@ -706,13 +707,19 @@ static void handleApiInfo() {
     g_server.send(500, "application/json", "{\"error\":\"no-bridge\"}");
     return;
   }
-  char b[256];
+  // freeBytes = freeClusters * bytesPerCluster (= sectorCount*512/clusterCount).
+  uint64_t freeBytes = 0;
+  uint64_t totalBytes = (uint64_t)ci.sectorCount * 512UL;
+  if (ci.clusterCount != 0) freeBytes = (uint64_t)ci.freeClusters * totalBytes / (uint64_t)ci.clusterCount;
+  char b[384];
   snprintf(b, sizeof(b),
            "{\"mounted\":%u,\"fatType\":%u,\"cardType\":%u,\"sectorCount\":%lu,"
-           "\"freeClusters\":%lu,\"clusterCount\":%lu,\"sckHz\":%lu}",
+           "\"freeClusters\":%lu,\"clusterCount\":%lu,\"sckHz\":%lu,"
+           "\"freeBytes\":%llu,\"totalBytes\":%llu}",
            (unsigned)ci.mounted, (unsigned)ci.fatType, (unsigned)ci.cardType,
            (unsigned long)ci.sectorCount, (unsigned long)ci.freeClusters,
-           (unsigned long)ci.clusterCount, (unsigned long)ci.sckHz);
+           (unsigned long)ci.clusterCount, (unsigned long)ci.sckHz,
+           (unsigned long long)freeBytes, (unsigned long long)totalBytes);
   g_server.send(200, "application/json", b);
 }
 

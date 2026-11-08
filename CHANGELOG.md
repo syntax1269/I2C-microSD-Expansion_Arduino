@@ -5,6 +5,12 @@ All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be doc
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2026-11-07
+
+### Changed
+
+- Explorer stat card is now **Free space** (GB/MB), not raw clusters: `/api/info` adds `freeBytes`/`totalBytes` (`freeClusters × sectorCount × 512 / clusterCount`); GUI formats ≥1 GB as GiB (this card: 7.28 GiB).
+
 ## [0.1.8] - 2026-11-07
 
 ### Fixed
