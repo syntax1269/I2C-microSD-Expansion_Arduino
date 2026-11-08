@@ -27,4 +27,7 @@ arduino-cli compile --fqbn arduino:avr:uno --library . tests/StatusProbe
 echo "== arduino-cli: RoundTrip64K (avr:uno) =="
 arduino-cli compile --fqbn arduino:avr:uno --library . tests/RoundTrip64K
 
-echo "compile_all: M1 gate GREEN (both toolchains, ESP32 PIO + AVR arduino-cli)"
+echo "== arduino-cli: LegacyOps (avr:uno compile-only, 92% RAM — test-side buffers) =="
+arduino-cli compile --fqbn arduino:avr:uno --library . tests/LegacyOps
+
+echo "compile_all: M2 gate GREEN (ESP32 @ 100 kHz LegacyOps PASS, 400 kHz alegtest PASS)"

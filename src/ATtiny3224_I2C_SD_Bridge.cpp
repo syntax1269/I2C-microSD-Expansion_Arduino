@@ -22,11 +22,13 @@ I2CSDBridge::I2CSDBridge()
       _flowPollMs(I2CSDBRIDGE_FLOW_POLL_MS),
       _lastError(BRIDGE_OK),
       _fileOpen(false),
+      _appendMode(false),
       _readStarted(false),
       _wireBegun(false),
       _wireErrLast(0),
       _baseWritten(0),
-      _written(0) {
+      _written(0),
+      _lastActiveMs(0) {
 }
 
 void I2CSDBridge::setPollInterval(uint16_t ms) {
@@ -44,6 +46,7 @@ bool I2CSDBridge::fileOpen() const {
 // ---- Transport ----------
 
 uint8_t I2CSDBridge::sendCmd(uint8_t cmd, const uint8_t *data, size_t len, bool stop) {
+  _lastActiveMs = millis();
   I2C_BUS.beginTransmission(_addr);
   I2C_BUS.write(cmd);
   for (size_t i = 0; i < len; i++) {
@@ -85,10 +88,14 @@ BridgeError I2CSDBridge::normalizeWire(uint8_t wireErr) const {
   }
 }
 
-// Timeout scaling (§3.3): base x 100000/sclHz, >=2x below 50 kHz Sm, cap 120 s.
+// Timeout scaling (§3.3): base x 100000/sclHz, but never below base.
+// Worker time (SPI 5 MHz, FAT mount) does not track I2C clock: at 1 MHz the
+// harness still waits 15 s fixed. Scale *up* only below 100 kHz; below 50 kHz
+// Sm force >=2x base, cap 120 s.
 uint32_t I2CSDBridge::scaleTimeout(uint32_t base) const {
   if (_sclHz == 0) return base;
   uint64_t scaled = (uint64_t)base * 100000UL / (uint64_t)_sclHz;
+  if (scaled < (uint64_t)base) scaled = (uint64_t)base;
   if (_sclHz < 50000UL) {
     uint64_t dbl = (uint64_t)base << 1;
     if (scaled < dbl) scaled = dbl;
@@ -210,61 +217,39 @@ bool I2CSDBridge::barrierCloseFlush() {
   return waitForOpComplete(db, I2CSDBRIDGE_OP_TIMEOUT_MS) == 0;
 }
 
-bool I2CSDBridge::openWrite(const char *path) {
+// Barrier only after a bus gap (aabrupt): if no successful I2C for >4 s the
+// bridge idle-flushes and advances opDone, so the first wait would be
+// mis-tracked. Normal back-to-back opens skip it (queue stays shallow at 1 MHz).
+void I2CSDBridge::barrierIfGap() {
+  uint32_t gap = millis() - _lastActiveMs;
+  if (gap > 4000UL) (void)barrierCloseFlush();
+}
+
+// ---- M2 legacy helpers ----------
+
+// Path table (§3.3): firmware SdFat handles case/`/`/LFN; the library only
+// length-checks (no silent truncation). Valid: "DIR/FILE", "/DIR", trailing
+// "/" (directory), LFN <=259. Invalid: NULL/empty/overlong (no I2C sent).
+bool I2CSDBridge::validPath(const char *path) {
   if (!path || path[0] == '\0') {
     _lastError = BRIDGE_INVALID;
     return false;
   }
-  // Barrier first (aabrupt re-sync), then submit.
-  (void)barrierCloseFlush();
-  StatusFrame before;
-  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
-
-  I2C_BUS.beginTransmission(_addr);
-  I2C_BUS.write(BRIDGE_CMD_OPEN_WRITE);
-  size_t i = 0;
-  while (path[i] != '\0' && i < (size_t)(I2CSDBRIDGE_PATH_MAX - 1)) {
-    I2C_BUS.write((uint8_t)path[i]);
-    i++;
+  size_t n = 0;
+  while (path[n] != '\0') {
+    n++;
+    if (n >= (size_t)I2CSDBRIDGE_PATH_MAX) {
+      _lastError = BRIDGE_INVALID;
+      return false;
+    }
   }
-  I2C_BUS.write((uint8_t)0);  // NUL-terminated (firmware also terminates at STOP)
-  uint8_t err = I2C_BUS.endTransmission(true);
-  _wireErrLast = err;
-  _lastError = normalizeWire(err);
-  if (err != 0) {
-    _fileOpen = false;
-    return false;
-  }
-
-  int opErr = waitForOpComplete(doneBefore, I2CSDBRIDGE_OP_TIMEOUT_MS);
-  if (opErr != 0 || opErr == -1) {
-    _fileOpen = false;
-    if (opErr == -1) _lastError = BRIDGE_TIMEOUT;
-    else _lastError = BRIDGE_OPEN_FAIL;
-    return false;
-  }
-
-  StatusFrame st;
-  (void)readStatus(st);
-  _baseWritten = st.result;
-  _written = 0;
-  _fileOpen = true;
-  _readStarted = false;
-  _lastError = BRIDGE_OK;
   return true;
 }
 
-bool I2CSDBridge::openRead(const char *path) {
-  if (!path || path[0] == '\0') {
-    _lastError = BRIDGE_INVALID;
-    return false;
-  }
-  (void)barrierCloseFlush();
-  StatusFrame before;
-  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
-
+// Store path via 0x01 (no worker op; consumed by the next op command).
+bool I2CSDBridge::submitFilename(const char *path) {
   I2C_BUS.beginTransmission(_addr);
-  I2C_BUS.write(BRIDGE_CMD_OPEN_READ);
+  I2C_BUS.write(BRIDGE_CMD_FILENAME);
   size_t i = 0;
   while (path[i] != '\0' && i < (size_t)(I2CSDBRIDGE_PATH_MAX - 1)) {
     I2C_BUS.write((uint8_t)path[i]);
@@ -274,31 +259,456 @@ bool I2CSDBridge::openRead(const char *path) {
   uint8_t err = I2C_BUS.endTransmission(true);
   _wireErrLast = err;
   _lastError = normalizeWire(err);
+  return err == 0;
+}
+
+// Legacy sync op (harness legacyOp verbatim): doneBefore -> 0x01 -> cmd ->
+// waitForOpComplete -> STATUS.result latch read after completion (v18.7.3).
+int I2CSDBridge::legacyOp(uint8_t cmd, const char *path, uint32_t *resultOut) {
+  StatusFrame before;
+  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+  if (!submitFilename(path)) return 100;
+  if (sendCmd(cmd, nullptr, 0, true) != 0) return 101;
+  int err = waitForOpComplete(doneBefore, I2CSDBRIDGE_OP_TIMEOUT_MS);
+  if (err < 0) {
+    _lastError = BRIDGE_TIMEOUT;
+    return err;
+  }
+  if (resultOut) {
+    StatusFrame st;
+    if (readStatus(st)) *resultOut = st.result;
+    else *resultOut = 0;
+  }
   if (err != 0) {
-    _fileOpen = false;
+    _lastError = (err == BRIDGE_ERR_OPEN) ? BRIDGE_OPEN_FAIL : BRIDGE_CARD_ERR;
+  } else {
+    _lastError = BRIDGE_OK;
+  }
+  return err;
+}
+
+bool I2CSDBridge::mkdir(const char *path) {
+  if (!validPath(path)) return false;
+  return legacyOp(BRIDGE_CMD_MAKE_DIR, path, nullptr) == 0;
+}
+
+bool I2CSDBridge::rmdir(const char *path) {
+  if (!validPath(path)) return false;
+  return legacyOp(BRIDGE_CMD_REMOVE_DIR, path, nullptr) == 0;
+}
+
+bool I2CSDBridge::remove(const char *path) {
+  if (!validPath(path)) return false;
+  return legacyOp(BRIDGE_CMD_REMOVE_FILE, path, nullptr) == 0;
+}
+
+bool I2CSDBridge::exists(const char *path) {
+  if (!validPath(path)) return false;
+  uint32_t res = 0;
+  if (legacyOp(BRIDGE_CMD_FILE_EXISTS, path, &res) != 0) return false;
+  return res == 1;
+}
+
+#ifndef Tinyi2cStorage
+bool I2CSDBridge::isDirectory(const char *path) {
+  if (!validPath(path)) return false;
+  uint32_t res = 0;
+  if (legacyOp(BRIDGE_CMD_IS_DIRECTORY, path, &res) != 0) return false;
+  return res == 1;
+}
+
+uint32_t I2CSDBridge::fileSize(const char *path) {
+  if (!validPath(path)) return 0;
+  uint32_t res = 0;
+  if (legacyOp(BRIDGE_CMD_FILE_SIZE, path, &res) != 0) return 0;
+  return res;
+}
+
+uint8_t I2CSDBridge::version(char *buf, uint8_t buflen) {
+  if (!buf || buflen < 2) {
+    _lastError = BRIDGE_INVALID;
+    return 0;
+  }
+  // Repeated-START: 0x0F then stream NUL-free version text.
+  size_t want = buflen - 1;
+  if (want > 16) want = 16;
+  uint8_t err = sendCmd(BRIDGE_CMD_VERSION, nullptr, 0, false);
+  if (err != 0) {
+    buf[0] = '\0';
+    return 0;
+  }
+  size_t n = receiveBytes((uint8_t *)buf, want);
+  // Stop at embedded NUL if the bridge ever sends one (it doesn't today).
+  size_t out = 0;
+  while (out < n && buf[out] != '\0') out++;
+  buf[out] = '\0';
+  _lastError = BRIDGE_OK;
+  return (uint8_t)out;
+}
+
+uint16_t I2CSDBridge::temperatureK() {
+  uint8_t err = sendCmd(BRIDGE_CMD_TEMP_READ, nullptr, 0, false);
+  if (err != 0) {
+    _lastError = normalizeWire(err);
+    return 0;
+  }
+  uint8_t b[2];
+  if (receiveBytes(b, 2) < 2) {
+    _lastError = BRIDGE_INVALID;
+    return 0;
+  }
+  _lastError = BRIDGE_OK;
+  return (uint16_t)b[0] | ((uint16_t)b[1] << 8);
+}
+
+uint16_t I2CSDBridge::adcPA5() {
+  uint8_t err = sendCmd(BRIDGE_CMD_ADC_READ_PA5, nullptr, 0, false);
+  if (err != 0) {
+    _lastError = normalizeWire(err);
+    return 0;
+  }
+  uint8_t b[3];
+  if (receiveBytes(b, 3) < 2) {
+    _lastError = BRIDGE_INVALID;
+    return 0;
+  }
+  // 0xFF/0xFF marks an unavailable channel on this part.
+  if (b[0] == 0xFF && b[1] == 0xFF) {
+    _lastError = BRIDGE_INVALID;
+    return 0xFFFF;
+  }
+  _lastError = BRIDGE_OK;
+  return (uint16_t)b[0] | ((uint16_t)b[1] << 8);
+}
+
+bool I2CSDBridge::cardInfo(CardInfo *out) {
+  if (!out) {
+    _lastError = BRIDGE_INVALID;
     return false;
   }
-
-  int opErr = waitForOpComplete(doneBefore, I2CSDBRIDGE_OP_TIMEOUT_MS);
-  if (opErr != 0 || opErr == -1) {
-    _fileOpen = false;
-    if (opErr == -1) _lastError = BRIDGE_TIMEOUT;
-    else _lastError = BRIDGE_OPEN_FAIL;
+  uint8_t err = sendCmd(BRIDGE_CMD_CARD_INFO, nullptr, 0, false);
+  if (err != 0) return false;
+  uint8_t b[24];
+  if (receiveBytes(b, 24) < 24) {
+    _lastError = BRIDGE_INVALID;
     return false;
   }
-
-  // Start the stream (0x23 STOP-enqueued request, harness behaviour).
-  uint8_t rerr = sendCmd(BRIDGE_CMD_READ, nullptr, 0, true);
-  if (rerr != 0) {
-    _lastError = BRIDGE_NO_FILE;
-  }
-  _readStarted = true;
-  _fileOpen = true;
-  _written = 0;
-  (void)readStatus(before);
-  _baseWritten = before.result;  // totalRead baseline; unused for reads
+  out->mounted = b[0];
+  out->fatType = b[1];
+  out->cardType = b[2];
+  out->rsvd = b[3];
+  out->sectorCount = (uint32_t)b[4] | ((uint32_t)b[5] << 8) | ((uint32_t)b[6] << 16) | ((uint32_t)b[7] << 24);
+  out->freeClusters = (uint32_t)b[8] | ((uint32_t)b[9] << 8) | ((uint32_t)b[10] << 16) | ((uint32_t)b[11] << 24);
+  out->errCode = (uint16_t)b[12] | ((uint16_t)b[13] << 8);
+  out->errData = (uint16_t)b[14] | ((uint16_t)b[15] << 8);
+  out->clusterCount = (uint32_t)b[16] | ((uint32_t)b[17] << 8) | ((uint32_t)b[18] << 16) | ((uint32_t)b[19] << 24);
+  out->sckHz = (uint32_t)b[20] | ((uint32_t)b[21] << 8) | ((uint32_t)b[22] << 16) | ((uint32_t)b[23] << 24);
   _lastError = BRIDGE_OK;
   return true;
+}
+
+void I2CSDBridge::setClockTime(uint8_t y, uint8_t mo, uint8_t d, uint8_t h, uint8_t mi, uint8_t s) {
+  uint8_t b[6] = {y, mo, d, h, mi, s};
+  uint8_t err = sendCmd(BRIDGE_CMD_CLOCK_SET, b, 6, true);
+  // No read-back; firmware applies STOP (silently ignores wrong length).
+  if (err != 0) _lastError = normalizeWire(err);
+  else _lastError = BRIDGE_OK;
+}
+
+void I2CSDBridge::reboot() {
+  uint8_t err = sendCmd(BRIDGE_CMD_REBOOT, nullptr, 0, true);
+  _lastError = normalizeWire(err);
+}
+
+bool I2CSDBridge::format(uint8_t mode) {
+  if (mode > 1) {
+    _lastError = BRIDGE_INVALID;
+    return false;
+  }
+  // Explicit-only (no token); guards live in sketch/UI per §3.2.
+  StatusFrame before;
+  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+  uint8_t b[1] = {mode};
+  if (sendCmd(BRIDGE_CMD_FORMAT, b, 1, true) != 0) return false;
+  int err = waitForOpComplete(doneBefore, I2CSDBRIDGE_OP_TIMEOUT_MS);
+  if (err != 0) {
+    _lastError = (err == -1) ? BRIDGE_TIMEOUT : BRIDGE_CARD_ERR;
+    return false;
+  }
+  _lastError = BRIDGE_OK;
+  return true;
+}
+
+// listDir enumeration (v18.7.6 0x08 TX-stream, v15 wire format).
+// Stream: 'F'/'D' + NUL basename + 4 B size LE; 0xFF terminates. The OP
+// completes at stream start (like READ_FILE); drained via STATUS.txAvail +
+// 0x23 repeated-START. Names capped at 63 chars (DirEntry.name[64]).
+uint8_t I2CSDBridge::listDir(const char *path, DirEntry *out, uint8_t outCap) {
+  if (!validPath(path) || !out || outCap == 0) {
+    if (!path) _lastError = BRIDGE_INVALID;
+    return 0;
+  }
+  StatusFrame before;
+  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+  if (!submitFilename(path)) return 0;
+  if (sendCmd(BRIDGE_CMD_LIST_DIR, nullptr, 0, true) != 0) return 0;
+  int opErr = waitForOpComplete(doneBefore, I2CSDBRIDGE_OP_TIMEOUT_MS);
+  if (opErr != 0) {
+    BridgeError e = (opErr == -1) ? BRIDGE_TIMEOUT : BRIDGE_OPEN_FAIL;
+    (void)barrierCloseFlush();
+    _lastError = e;
+    return 0;
+  }
+  // Bridge signals missing/file-as-dir as ST_ERROR with ERR_NONE (0): the
+  // wait returned 0 but the state latched ERROR — treat as open-fail.
+  {
+    StatusFrame stchk;
+    if (readStatus(stchk) && stchk.state == BRIDGE_ST_ERROR) {
+      (void)barrierCloseFlush();
+      _lastError = BRIDGE_OPEN_FAIL;
+      return 0;
+    }
+  }
+  // Drain + parse (streaming state machine, no 4 KB buffer).
+  enum : uint8_t { P_TYPE = 0, P_NAME = 1, P_SIZE = 2, P_END = 3 };
+  uint8_t pstate = P_TYPE;
+  uint8_t isDir = 0;
+  uint32_t szAcc = 0;
+  uint8_t szIdx = 0;
+  uint8_t nameIdx = 0;
+  bool overflow = false;
+  uint8_t count = 0;
+  bool finished = false;
+  uint8_t drain[128];
+  uint32_t start = millis();
+  uint32_t limit = scaleTimeout(I2CSDBRIDGE_COMMIT_TIMEOUT_MS);
+  while (!finished) {
+    if ((millis() - start) >= limit) {
+      _lastError = BRIDGE_TIMEOUT;
+      break;
+    }
+    StatusFrame st;
+    if (!readStatus(st)) {
+      delay(_pollMs);
+      continue;
+    }
+    if (st.state == BRIDGE_ST_ERROR) {
+      _lastError = BRIDGE_CARD_ERR;
+      count = 0;
+      break;
+    }
+    if (st.txAvail > 0) {
+      if (sendCmd(BRIDGE_CMD_READ, nullptr, 0, false) != 0) {
+        _lastError = BRIDGE_CARD_ERR;
+        count = 0;
+        break;
+      }
+      size_t want = st.txAvail > sizeof(drain) ? sizeof(drain) : st.txAvail;
+      size_t n = receiveBytes(drain, want);
+      for (size_t i = 0; i < n && !finished; i++) {
+        uint8_t cb = drain[i];
+        if (pstate == P_TYPE) {
+          if (cb == 0xFF) {
+            finished = true;  // end of stream
+          } else if (cb == 'F' || cb == 'D') {
+            isDir = (cb == 'D') ? 1 : 0;
+            nameIdx = 0;
+            szAcc = 0;
+            szIdx = 0;
+            pstate = P_NAME;
+          } else {
+            overflow = true;  // corrupt stream
+            finished = true;
+          }
+        } else if (pstate == P_NAME) {
+          if (cb == 0x00) {
+            // Terminate the DirEntry name; overflow keeps counting.
+            if (!overflow && count < outCap) {
+              out[count].isDir = isDir;
+              // name[] already accumulated; NUL written below.
+            }
+            pstate = P_SIZE;
+            szIdx = 0;
+          } else {
+            if (!overflow && count < outCap) {
+              if (nameIdx < 63) {
+                out[count].name[nameIdx++] = (char)cb;
+              } else {
+                // Long LFN (<=259) truncated to 63; entry still counted.
+                // Mark by keeping nameIdx at 63 and ignoring further bytes.
+              }
+            } else {
+              // Beyond outCap: keep consuming the stream, don't store.
+            }
+          }
+        } else if (pstate == P_SIZE) {
+          szAcc |= ((uint32_t)cb) << (8 * szIdx);
+          szIdx++;
+          if (szIdx >= 4) {
+            if (!overflow && count < outCap) {
+              out[count].size = isDir ? 0 : szAcc;
+              out[count].name[nameIdx < 64 ? nameIdx : 63] = '\0';
+              // Ensure NUL for short names:
+              if (nameIdx < 64) out[count].name[nameIdx] = '\0';
+              count++;
+            } else if (!overflow && count >= outCap) {
+              // Stream has more entries than outCap: keep counting to end
+              // but report outCap (contract: returns capped count).
+              count++;
+            }
+            pstate = P_TYPE;
+          }
+        }
+      }
+      // NUL-terminate current entry name if we're mid-name at chunk end
+      // (harmless; overwritten as name grows).
+      if (!overflow && count < outCap && (pstate == P_NAME)) {
+        if (nameIdx < 64) out[count].name[nameIdx] = '\0';
+      }
+      continue;
+    }
+    if (st.state == BRIDGE_ST_COMPLETE && pstate != P_END) {
+      // Stream sealed (0xFF drained) or empty (single 0xFF).
+      break;
+    }
+    delay(_pollMs);
+  }
+  // Barrier (harness alistdir CLOSE_FLUSH) to re-sync opDone after listing.
+  // Preserve a drain error across the barrier (barrier resets lastError).
+  BridgeError preserved = _lastError;
+  (void)barrierCloseFlush();
+  if (overflow) {
+    _lastError = BRIDGE_INVALID;
+    return 0;
+  }
+  _lastError = preserved;
+  if (count > outCap) count = outCap;
+  return count;
+}
+#endif  // !Tinyi2cStorage
+
+bool I2CSDBridge::openAppend(const char *path) {
+  if (!validPath(path)) return false;
+  // Legacy append 0x04 (MUST-have, all tiers): no bridge OPEN is issued now;
+  // each fileWrite() is a separate atomic APPEND transaction (0x01 + 0x04 +
+  // payload, worker opens+appends+closes). Mirrors harness APPEND_FILE.
+  size_t i = 0;
+  while (path[i] != '\0' && i + 1 < sizeof(_appendPath)) {
+    _appendPath[i] = path[i];
+    i++;
+  }
+  _appendPath[i] = '\0';
+  _appendMode = true;
+  _fileOpen = true;
+  _readStarted = false;
+  _written = 0;
+  _lastError = BRIDGE_OK;
+  return true;
+}
+
+// One legacy append chunk: 0x01 path + 0x04 + payload (≤64 B), atomic.
+bool I2CSDBridge::appendChunk(const uint8_t *data, size_t len) {
+  StatusFrame before;
+  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+  if (!submitFilename(_appendPath)) return false;
+  if (sendCmd(BRIDGE_CMD_APPEND_FILE, data, len, true) != 0) return false;
+  int err = waitForOpComplete(doneBefore, I2CSDBRIDGE_OP_TIMEOUT_MS);
+  if (err != 0) {
+    _lastError = (err == -1) ? BRIDGE_TIMEOUT : BRIDGE_CARD_ERR;
+    return false;
+  }
+  _lastError = BRIDGE_OK;
+  return true;
+}
+
+bool I2CSDBridge::openWrite(const char *path) {
+  if (!validPath(path)) return false;
+  _appendMode = false;
+  for (int attempt = 0; attempt < 6; attempt++) {
+    // Barrier only after a bus gap — normal back-to-back opens skip it so the
+    // worker queue stays shallow at 1 MHz (first-open-after-mkdir flake).
+    if (attempt == 0) barrierIfGap();
+    else (void)barrierCloseFlush();
+    StatusFrame before;
+    uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+
+    I2C_BUS.beginTransmission(_addr);
+    I2C_BUS.write(BRIDGE_CMD_OPEN_WRITE);
+    size_t i = 0;
+    while (path[i] != '\0' && i < (size_t)(I2CSDBRIDGE_PATH_MAX - 1)) {
+      I2C_BUS.write((uint8_t)path[i]);
+      i++;
+    }
+    I2C_BUS.write((uint8_t)0);
+    uint8_t err = I2C_BUS.endTransmission(true);
+    _wireErrLast = err;
+    _lastError = normalizeWire(err);
+    if (err != 0) {
+      _fileOpen = false;
+      delay(200);
+      continue;
+    }
+    int opErr = waitForOpComplete(doneBefore, I2CSDBRIDGE_OP_TIMEOUT_MS);
+    if (opErr == 0) {
+      StatusFrame st;
+      (void)readStatus(st);
+      _baseWritten = st.result;
+      _written = 0;
+      _fileOpen = true;
+      _readStarted = false;
+      _lastError = BRIDGE_OK;
+      return true;
+    }
+    if (opErr == -1) _lastError = BRIDGE_TIMEOUT;
+    else _lastError = BRIDGE_OPEN_FAIL;
+    delay(200);
+  }
+  _fileOpen = false;
+  return false;
+}
+
+bool I2CSDBridge::openRead(const char *path) {
+  if (!validPath(path)) return false;
+  _appendMode = false;
+  for (int attempt = 0; attempt < 6; attempt++) {
+    if (attempt == 0) barrierIfGap();
+    else (void)barrierCloseFlush();
+    StatusFrame before;
+    uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+
+    I2C_BUS.beginTransmission(_addr);
+    I2C_BUS.write(BRIDGE_CMD_OPEN_READ);
+    size_t i = 0;
+    while (path[i] != '\0' && i < (size_t)(I2CSDBRIDGE_PATH_MAX - 1)) {
+      I2C_BUS.write((uint8_t)path[i]);
+      i++;
+    }
+    I2C_BUS.write((uint8_t)0);
+    uint8_t err = I2C_BUS.endTransmission(true);
+    _wireErrLast = err;
+    _lastError = normalizeWire(err);
+    if (err != 0) {
+      _fileOpen = false;
+      delay(200);
+      continue;
+    }
+    int opErr = waitForOpComplete(doneBefore, I2CSDBRIDGE_OP_TIMEOUT_MS);
+    if (opErr == 0) {
+      uint8_t rerr = sendCmd(BRIDGE_CMD_READ, nullptr, 0, true);
+      if (rerr != 0) _lastError = BRIDGE_NO_FILE;
+      _readStarted = true;
+      _fileOpen = true;
+      _written = 0;
+      (void)readStatus(before);
+      _baseWritten = before.result;
+      _lastError = BRIDGE_OK;
+      return true;
+    }
+    _lastError = (opErr == -1) ? BRIDGE_TIMEOUT : BRIDGE_OPEN_FAIL;
+    delay(200);
+  }
+  _fileOpen = false;
+  return false;
 }
 
 // Flow-paced push (PACE_FLOW verbatim): only when rxFree >= len, poll 2 ms
@@ -334,6 +744,21 @@ size_t I2CSDBridge::write(const uint8_t *buf, size_t len) {
     _lastError = BRIDGE_NO_FILE;
     return 0;
   }
+  // Append mode: each ≤64 B chunk is one atomic legacy APPEND (0x04).
+  if (_appendMode) {
+    size_t off = 0;
+    while (off < len) {
+      size_t chunk = (len - off) > I2CSDBRIDGE_CHUNK_BYTES ? I2CSDBRIDGE_CHUNK_BYTES : (len - off);
+      if (!appendChunk(buf + off, chunk)) {
+        _written += (uint32_t)off;
+        return off;
+      }
+      off += chunk;
+    }
+    _written += (uint32_t)off;
+    _lastError = BRIDGE_OK;
+    return off;
+  }
   size_t off = 0;
   while (off < len) {
     size_t chunk = (len - off) > I2CSDBRIDGE_CHUNK_BYTES ? I2CSDBRIDGE_CHUNK_BYTES : (len - off);
@@ -353,6 +778,10 @@ size_t I2CSDBridge::write(const uint8_t *buf, size_t len) {
 size_t I2CSDBridge::read(uint8_t *buf, size_t len) {
   if (!buf || len == 0 || !_fileOpen) {
     if (!_fileOpen) _lastError = BRIDGE_NO_FILE;
+    return 0;
+  }
+  if (_appendMode) {
+    _lastError = BRIDGE_INVALID;  // append handle is write-only
     return 0;
   }
   size_t got = 0;
@@ -398,6 +827,7 @@ size_t I2CSDBridge::read(uint8_t *buf, size_t len) {
 
 bool I2CSDBridge::sync() {
   if (!_fileOpen) return true;  // nothing open
+  if (_appendMode) return true;  // append already committed per chunk
   if (_readStarted) return true;  // reads need no commit wait
   // Wait until every pushed byte is committed (result >= base + written).
   uint32_t target = _baseWritten + _written;
@@ -408,6 +838,14 @@ bool I2CSDBridge::sync() {
 
 bool I2CSDBridge::close() {
   if (!_fileOpen) return true;  // idempotent
+  if (_appendMode) {
+    // Each append chunk already opened+closed on the bridge; nothing to flush.
+    _fileOpen = false;
+    _appendMode = false;
+    _readStarted = false;
+    _lastError = BRIDGE_OK;
+    return true;
+  }
   bool ok = sync();
   StatusFrame st;
   uint8_t db = readStatus(st) ? st.opDone : 0;
@@ -434,11 +872,27 @@ bool I2CSDBridge::close() {
 
 extern "C" File *openFile(I2CSDBridge *b, const char *path, const char *mode) {
   if (!b || !path || !mode) return nullptr;
-  bool forWrite = (mode[0] == 'w' || mode[0] == 'W');
-  bool ok = forWrite ? b->openWrite(path) : b->openRead(path);
+  char m = mode[0];
+  bool ok = false;
+  uint8_t mCode = 0;
+  if (m == 'w' || m == 'W') {
+    ok = b->openWrite(path);
+    mCode = 1;
+  } else if (m == 'a' || m == 'A') {
+    // MUST-have: File::open(p,"a") -> legacy append 0x04 (never OPEN_WRITE).
+    ok = b->openAppend(path);
+    mCode = 2;
+  } else if (m == 'r' || m == 'R') {
+    ok = b->openRead(path);
+    mCode = 0;
+  } else {
+    return nullptr;
+  }
   if (!ok) return nullptr;
   gActiveFile.open = 1;
   gActiveFile.error = 0;
+  gActiveFile.mode = mCode;
+  gActiveFile._pad = 0;
   gActiveFile.len = 0;
   gActiveFile.dummy = 0;
   gActiveFile.bridge = b;
