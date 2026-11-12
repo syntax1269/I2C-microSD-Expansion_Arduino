@@ -1,10 +1,10 @@
 // BasicReadWrite.ino — M3 example: 64 KB flow-paced round-trip + CRC32.
 // Proves the async engine end-to-end (harness afulltest, hash D660AF09).
 // Pattern matches the bench oracle: b[i] = (i*7+3)&0xFF, CRC32 IEEE-754.
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CSDBridge bridge;
+I2CmicroSD module;
 
 static uint32_t crc32_begin() { return 0xFFFFFFFFUL; }
 static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
@@ -21,7 +21,7 @@ static uint32_t crc32_end(uint32_t c) { return c ^ 0xFFFFFFFFUL; }
 void setup() {
   Serial.begin(115200);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!bridge.begin(0x6E, 400000)) {
+  if (!module.begin(0x6E, 400000)) {
     Serial.println(F("BasicReadWrite: begin FAILED"));
     return;
   }
@@ -29,7 +29,7 @@ void setup() {
   const uint32_t kBytes = 65536;
   const char *path = "Example64K.BIN";
 
-  File *w = openFile(&bridge, path, "w");
+  File *w = openFile(&module, path, "w");
   if (!w) {
     Serial.println(F("open \"w\" FAILED"));
     return;
@@ -53,7 +53,7 @@ void setup() {
            (unsigned long)kBytes, (unsigned long)(millis() - t0));
   Serial.println(b);
 
-  File *r = openFile(&bridge, path, "r");
+  File *r = openFile(&module, path, "r");
   if (!r) {
     Serial.println(F("open \"r\" FAILED"));
     return;
@@ -83,3 +83,7 @@ void setup() {
 }
 
 void loop() {}
+
+
+
+

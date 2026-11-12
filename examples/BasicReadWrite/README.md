@@ -5,8 +5,8 @@
 ## Run
 
 ```cpp
-#include <ATtiny3224_I2C_SD_Bridge.h>
-// bridge.begin(0x6E, 400000)  — change the second arg for 100 kHz / 1 MHz
+#include <I2C_microSD_Expansion.h>
+// module.begin(0x6E, 400000)  — change the second arg for 100 kHz / 1 MHz
 ```
 
 Prints `wrote 65536 B in Nms` then `hash=D660AF09` + `PASS`.
@@ -14,3 +14,6 @@ Prints `wrote 65536 B in Nms` then `hash=D660AF09` + `PASS`.
 ## Proves
 
 - Harness `afulltest` 52/52, hash `D660AF09` (byte-perfect, 0 mismatches).
+
+
+

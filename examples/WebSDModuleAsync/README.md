@@ -1,11 +1,11 @@
-# WebSDBridge vs WebSDBridgeAsync — two HTTP stacks, one bridge
+# WebSDModule vs WebSDModuleAsync — two HTTP stacks, one module
 
-Two ESP32 Explorer demos for the ATtiny3224 I2C SD Card Bridge
+Two ESP32 Explorer demos for the I²C microSD Expansion
 (firmware **v18.7.6+**, protocol rev 2). Same GUI, same `/api/*` JSON,
-same I2C 1 MHz (`bridge.begin(0x6E, 1000000)`), same 128 B chunks —
+same I2C 1 MHz (`module.begin(0x6E, 1000000)`), same 128 B chunks —
 only the HTTP layer differs.
 
-| | `WebSDBridge` (sync) | `WebSDBridgeAsync` (async) |
+| | `WebSDModule` (sync) | `WebSDModuleAsync` (async) |
 |---|---|---|
 | Header | `#include <WebServer.h>` | `#include <ESPAsyncWebServer.h>` + `#include <AsyncTCP.h>` |
 | Server | `WebServer g_server(80); g_server.begin();` | `AsyncWebServer g_server(80); g_server.begin();` |
@@ -26,7 +26,7 @@ number so far (1 MB: 19.0 KiB/s up / 14.7 KiB/s down at 1 MHz).
 HTTP stack — the one students reach for when they need many concurrent
 connections or WebSockets. It runs handlers in the AsyncTCP task, so a
 second `curl` can be accepted while the first streams, and a killed
-client no longer wedges the server. The bridge itself is still
+client no longer wedges the server. The module itself is still
 synchronous I2C (one 64 B hop per `fileRead`/`fileWrite`), so a large
 transfer still occupies its AsyncTCP callback — the win is robustness
 and concurrency, not raw I2C throughput.
@@ -38,7 +38,7 @@ and concurrency, not raw I2C throughput.
 //listSDCard?DIR=/        GET   Paged directory table + upload form
 /upload?dest=/            POST  Multipart streaming (openFile "w" -> fileWrite -> fileClose)
 /download?file=/…         GET   Streams a file (AsyncResponseStream)
-/deleteFile               POST  Bridge remove() + 303 redirect
+/deleteFile               POST  module remove() + 303 redirect
 /action/mkdir  /action/rmdir  /action/append   POST
 /api/status /api/version /api/info /api/temp /api/size /api/exists  GET  JSON
 /api/list?DIR=/           GET   JSON listing
@@ -61,7 +61,7 @@ board = esp32dev
 lib_deps =
     ESP32Async/ESPAsyncWebServer @ 3.6.0
     ESP32Async/AsyncTCP @ 3.3.2
-src_dir = examples/WebSDBridgeAsync
+src_dir = examples/WebSDModuleAsync
 build_flags = -I src
 ```
 
@@ -74,7 +74,11 @@ on `pio run -e esp32dev` (see `platformio.ini`).
 Two-shell abort capture (S1 Serial `COM4`) + S2 curl kill mid-download
 of the 5.6 MB file, probe `api/status` — must answer immediately.
 
-1 MB file up/down at 1 MHz — record KiB/s for each twin; the bridge
+1 MB file up/down at 1 MHz — record KiB/s for each twin; the module
 path is identical, so differences are the HTTP layer in isolation.
 
 `curl -F file=@test.bin http://<ip>/upload?dest=/`
+
+
+
+

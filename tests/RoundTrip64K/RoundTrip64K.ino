@@ -1,9 +1,9 @@
 // RoundTrip64K.ino — M1 gate: 64 KB deterministic round-trip, CRC32 must equal D660AF09.
 // Image: b[i] = (i*7+3)&0xFF (harness afulltest). Streamed in 64 B chunks (no 64 KB buffer).
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CSDBridge bridge;
+I2CmicroSD module;
 
 static uint32_t crc32_begin() {
   return 0xFFFFFFFFUL;
@@ -28,7 +28,7 @@ void setup() {
   Serial.begin(115200);
   // Library begin() owns Wire.begin() (+ setClock). ESP32 defaults to SDA21/SCL22.
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!bridge.begin(0x6E, 1000000)) {
+  if (!module.begin(0x6E, 1000000)) {
     Serial.println(F("RoundTrip64K: begin FAILED"));
     return;
   }
@@ -37,7 +37,7 @@ void setup() {
   const char *path = "LibRT64K.BIN";
 
   // ---- WRITE ----
-  if (!bridge.openWrite(path)) {
+  if (!module.openWrite(path)) {
     Serial.println(F("RoundTrip64K: OPEN_WRITE FAILED"));
     return;
   }
@@ -47,7 +47,7 @@ void setup() {
   while (sent < kBytes) {
     size_t n = (kBytes - sent) > sizeof(chunk) ? sizeof(chunk) : (kBytes - sent);
     for (size_t i = 0; i < n; i++) chunk[i] = (uint8_t)(((sent + i) * 7 + 3) & 0xFF);
-    size_t w = bridge.write(chunk, n);
+    size_t w = module.write(chunk, n);
     if (w != n) {
       char b[72];
       snprintf(b, sizeof(b), "RoundTrip64K: WRITE short at %lu (%lu/%lu)",
@@ -59,12 +59,12 @@ void setup() {
   }
   uint32_t acceptMs = millis() - t0;
   // Wait for the 64 KB to be committed (result latch), then close.
-  // bridge.sync() polls commit progress; timeout is clock-scaled.
-  if (!bridge.sync()) {
+  // module.sync() polls commit progress; timeout is clock-scaled.
+  if (!module.sync()) {
     Serial.println(F("RoundTrip64K: sync/commit FAILED"));
     return;
   }
-  if (!bridge.close()) {
+  if (!module.close()) {
     Serial.println(F("RoundTrip64K: CLOSE FAILED"));
     return;
   }
@@ -76,7 +76,7 @@ void setup() {
   }
 
   // ---- READ + CRC ----
-  if (!bridge.openRead(path)) {
+  if (!module.openRead(path)) {
     Serial.println(F("RoundTrip64K: OPEN_READ FAILED"));
     return;
   }
@@ -87,13 +87,13 @@ void setup() {
   uint8_t buf[128];
   uint32_t t1 = millis();
   bool sawEof = false;
-  // Read until we have kBytes or the bridge says COMPLETE.
+  // Read until we have kBytes or the module says COMPLETE.
   while (received < kBytes && (millis() - t1) < 60000) {
     size_t want = (kBytes - received) > sizeof(buf) ? sizeof(buf) : (kBytes - received);
-    size_t n = bridge.read(buf, want);
+    size_t n = module.read(buf, want);
     if (n == 0) {
       StatusFrame st;
-      if (bridge.readStatus(st) && st.state == BRIDGE_ST_COMPLETE) {
+      if (module.readStatus(st) && st.state == MODULE_ST_COMPLETE) {
         sawEof = true;
         break;
       }
@@ -111,7 +111,7 @@ void setup() {
     received += (uint32_t)n;
   }
   uint32_t actualHash = crc32_end(c);
-  bridge.close();
+  module.close();
 
   {
     char b[96];
@@ -132,3 +132,7 @@ void setup() {
 void loop() {
   delay(100);
 }
+
+
+
+

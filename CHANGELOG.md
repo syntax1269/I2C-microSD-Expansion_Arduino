@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to the **ATtiny3224 I2C SD Bridge host library** will be documented in this file.
+All notable changes to the **I²C microSD Expansion Arduino host library** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -9,7 +9,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Documented exact 328p split:** Nano minimal build **1002 B SRAM / 12 108 B flash** total; Wire-only baseline **366 B / 2 788 B** → **library-only ≈636 B SRAM / ≈8.0–8.5 KB flash** (shared 32 B buffer, `_appendPath[31]`). SdFat reference on Nano (direct SPI): FAT16/32 **11.9 KB / 855 B**, exFAT **14.9 KB / 895 B** — bridge offloads the filesystem.
+- **Documented exact 328p split:** Nano minimal build **1002 B SRAM / 12 108 B flash** total; Wire-only baseline **366 B / 2 788 B** → **library-only ≈636 B SRAM / ≈8.0–8.5 KB flash** (shared 32 B buffer, `_appendPath[31]`). SdFat reference on Nano (direct SPI): FAT16/32 **11.9 KB / 855 B**, exFAT **14.9 KB / 895 B** — module offloads the filesystem.
 
 ## [0.1.27] - 2026-11-08
 
@@ -21,7 +21,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **Memory-optimized `BRIDGE_MINIMAL` ifdef** (Nano/328P focus): keeps only `begin/openRead/openWrite/openAppend/write/read/sync/close/fileSize/exists/isDirectory/lastError/fileOpen` (+ `openFile`/`fileRead`/`fileWrite`/`fileClose`/`fileSync`), culls `mkdir/rmdir/remove/listDir/version/temperatureK/adcPA5/cardInfo/setClockTime/reboot/format`. Avr caps `CHUNK 16` / `PATH 31` apply. Enable via `-DBRIDGE_MINIMAL` (`pio -e nano_minimal`). Verified: `examples/NanoMinimal/MinimalNano.ino` (core-only) compiles **970 B RAM (47%) / 12 124 B flash** and passes **64 KB `D660AF09`** at 400 kHz (6666 ms write, 5794 ms read) with append/exists/isDirectory byte-identical.
+- **Memory-optimized `I2CSDMODULE_MINIMAL` ifdef** (Nano/328P focus): keeps only `begin/openRead/openWrite/openAppend/write/read/sync/close/fileSize/exists/isDirectory/lastError/fileOpen` (+ `openFile`/`fileRead`/`fileWrite`/`fileClose`/`fileSync`), culls `mkdir/rmdir/remove/listDir/version/temperatureK/adcPA5/cardInfo/setClockTime/reboot/format`. Avr caps `CHUNK 16` / `PATH 31` apply. Enable via `-DI2CSDMODULE_MINIMAL` (`pio -e nano_minimal`). Verified: `examples/NanoMinimal/MinimalNano.ino` (core-only) compiles **970 B RAM (47%) / 12 124 B flash** and passes **64 KB `D660AF09`** at 400 kHz (6666 ms write, 5794 ms read) with append/exists/isDirectory byte-identical.
 
 ## [0.1.25] - 2026-11-08
 
@@ -39,13 +39,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **328p Wire 32-byte limit:** Arduino AVR `Wire` hard-codes a 32-byte TX/RX buffer that cannot grow at runtime; any transaction >32 bytes silently truncates. `I2C_SDBridge_Config.h` now drops AVR (`__AVR__`, non-tiny) to `CHUNK_BYTES 16` (1 cmd + 16 = 17 ≤32) and `PATH_MAX 31` (30 chars + NUL, so `path+2 ≤32`), mirroring Tiny. `receiveBytes` loops in ≤32 B `requestFrom` sub-requests on AVR instead of one oversize call. Read-back stays streaming (128 B caller buffer, pattern-validated per chunk, never stores the file). Small-file Nano writes that previously truncated to 124 B at 256 B now complete; 64 KB still passes end-to-end (slower, expected).
+- **328p Wire 32-byte limit:** Arduino AVR `Wire` hard-codes a 32-byte TX/RX buffer that cannot grow at runtime; any transaction >32 bytes silently truncates. `I2C_microSD_Expansion_Config.h` now drops AVR (`__AVR__`, non-tiny) to `CHUNK_BYTES 16` (1 cmd + 16 = 17 ≤32) and `PATH_MAX 31` (30 chars + NUL, so `path+2 ≤32`), mirroring Tiny. `receiveBytes` loops in ≤32 B `requestFrom` sub-requests on AVR instead of one oversize call. Read-back stays streaming (128 B caller buffer, pattern-validated per chunk, never stores the file). Small-file Nano writes that previously truncated to 124 B at 256 B now complete; 64 KB still passes end-to-end (slower, expected).
 
 ## [0.1.22] - 2026-11-08
 
 ### Added
 
-- **Arduino Nano (COM6, classic ATmega328P)** — no WiFi, serial-only at 115200. Wiring: Nano A4 (SDA) → PA2, A5 (SCL) → PA3, common GND, `4.7kΩ` pulls to 5 V (400 kHz max TWI), bridge from its 3.3 V rail (do **not** double-power from Nano USB for SD write peaks — brown-out under load is the likely cause of 64 KB truncations on Nano over USB). `platformio.ini` `[env:nano]` (`nanoatmega328`, 16 MHz, COM6). Measured: `begin 0x6E OK`, `STATUS rev2/state5`, `version 18.7.6`, `mkdir/isDir/listDir` OK, 5 B write + 11 B append→read → `HELLO-WORLD` byte-identical. 64 KB `Example64K.BIN` at 100 kHz/400 kHz truncates to 124 B today (queue/flow pacing at 2 KB AVR, not a protocol error); small-op battery passes, 64 KB remains a future AVR timing task. Full third-MCU table in `docs/nano_metrics.md`.
+- **Arduino Nano (COM6, classic ATmega328P)** — no WiFi, serial-only at 115200. Wiring: Nano A4 (SDA) → PA2, A5 (SCL) → PA3, common GND, `4.7kΩ` pulls to 5 V (400 kHz max TWI), module from its 3.3 V rail (do **not** double-power from Nano USB for SD write peaks — brown-out under load is the likely cause of 64 KB truncations on Nano over USB). `platformio.ini` `[env:nano]` (`nanoatmega328`, 16 MHz, COM6). Measured: `begin 0x6E OK`, `STATUS rev2/state5`, `version 18.7.6`, `mkdir/isDir/listDir` OK, 5 B write + 11 B append→read → `HELLO-WORLD` byte-identical. 64 KB `Example64K.BIN` at 100 kHz/400 kHz truncates to 124 B today (queue/flow pacing at 2 KB AVR, not a protocol error); small-op battery passes, 64 KB remains a future AVR timing task. Full third-MCU table in `docs/nano_metrics.md`.
 
 ## [0.1.21] - 2026-11-08
 
@@ -57,25 +57,25 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **ESP8266 web upload pinned to stable 400 kHz** (`examples/WebSDBridgeEsp8266/`: `I2C_IDLE_HZ 1000000` / `I2C_UPLOAD_HZ 400000`, `bridge.begin` switch on `UPLOAD_FILE_START` → restore in `POST`/aborted). Raw I2C tolerates 1 MHz at 160 MHz CPU, but multipart web upload at 1 MHz corrupted the stored file (`edb913…`); at 400 kHz it is byte-identical (`fbbab289…`). Bus ceiling is lowest-max among devices on the bus — with only the SD bridge, absolute stability on ESP8266 web is 400 kHz; at 80 MHz CPU 1 MHz already clamps to 400 kHz. Measured 160 MHz: **13.5 KiB/s up / 12.6 KiB/s down** (vs 14.3 hash-bad at 1 MHz upload, 11.6 at 1 MHz down).
+- **ESP8266 web upload pinned to stable 400 kHz** (`examples/WebSDModuleEsp8266/`: `I2C_IDLE_HZ 1000000` / `I2C_UPLOAD_HZ 400000`, `module.begin` switch on `UPLOAD_FILE_START` → restore in `POST`/aborted). Raw I2C tolerates 1 MHz at 160 MHz CPU, but multipart web upload at 1 MHz corrupted the stored file (`edb913…`); at 400 kHz it is byte-identical (`fbbab289…`). Bus ceiling is lowest-max among devices on the bus — with only the SD module, absolute stability on ESP8266 web is 400 kHz; at 80 MHz CPU 1 MHz already clamps to 400 kHz. Measured 160 MHz: **13.5 KiB/s up / 12.6 KiB/s down** (vs 14.3 hash-bad at 1 MHz upload, 11.6 at 1 MHz down).
 
 ## [0.1.19] - 2026-11-08
 
 ### Added
 
-- **ESP8266 web browser test** (`examples/WebSDBridgeEsp8266/` slim `ESP8266WebServer` twin, 10.9.50.148 @1 MHz SDA0/SCL2): 80 MHz **11.2/9.7 KiB/s**, 160 MHz **14.3/11.6 KiB/s** (chunked fix for the `Content-Length` tail truncation); documented in `docs/esp8266_metrics.md` alongside the raw sweep and ESP32 reference (19.0/14.7 sync, 20.8/10.0 async).
+- **ESP8266 web browser test** (`examples/WebSDModuleEsp8266/` slim `ESP8266WebServer` twin, 10.9.50.148 @1 MHz SDA0/SCL2): 80 MHz **11.2/9.7 KiB/s**, 160 MHz **14.3/11.6 KiB/s** (chunked fix for the `Content-Length` tail truncation); documented in `docs/esp8266_metrics.md` alongside the raw sweep and ESP32 reference (19.0/14.7 sync, 20.8/10.0 async).
 
 ## [0.1.18] - 2026-11-08
 
 ### Fixed
 
-- **Pins belong to the sketch, not the library (correction of 0.1.17).** Reverted the `Wire.begin(0,2)` hard-code in `I2CSDBridge::begin`; ESP-01S pins are now set in `tests/SweepEsp8266/Sweep.ino` (`Wire.begin(0,2)` before `bridge.begin()`), and every other example/test now calls `Wire.begin()` (defaults) before `bridge.begin()`. Custom boards (D1/D2 mini, ESP-12E, LoLin) choose their own pins in the sketch; default-pin boards rely on the library fallback unchanged. Re-verified ESP01S sweep identical (262144@400k 18.1/17.1, `D660AF09`, `LEGACY 17/17` ×3) with pins at sketch level only.
+- **Pins belong to the sketch, not the library (correction of 0.1.17).** Reverted the `Wire.begin(0,2)` hard-code in `I2CmicroSD::begin`; ESP-01S pins are now set in `tests/SweepEsp8266/Sweep.ino` (`Wire.begin(0,2)` before `module.begin()`), and every other example/test now calls `Wire.begin()` (defaults) before `module.begin()`. Custom boards (D1/D2 mini, ESP-12E, LoLin) choose their own pins in the sketch; default-pin boards rely on the library fallback unchanged. Re-verified ESP01S sweep identical (262144@400k 18.1/17.1, `D660AF09`, `LEGACY 17/17` ×3) with pins at sketch level only.
 
 ## [0.1.17] - 2026-11-08
 
 ### Fixed
 
-- **ESP8266 pin fix:** `I2CSDBridge::begin` now does `Wire.begin(0,2)` on `ESP8266` (ESP-01S adaptor: SDA GPIO0/SCL GPIO2) instead of default `4/5`. Scanner proven before sweep: `0x6E ACK` at 100k + 400k on GPIO0/2, zero ACKs on GPIO4/5. ESP32 unaffected.
+- **ESP8266 pin fix:** `I2CmicroSD::begin` now does `Wire.begin(0,2)` on `ESP8266` (ESP-01S adaptor: SDA GPIO0/SCL GPIO2) instead of default `4/5`. Scanner proven before sweep: `0x6E ACK` at 100k + 400k on GPIO0/2, zero ACKs on GPIO4/5. ESP32 unaffected.
 
 ### Tested (ESP8266 ESP-01S COM5 — flash erased at start)
 
@@ -89,13 +89,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **Explorer GUI (both `WebSDBridge` + `WebSDBridgeAsync`, flashed live on async @ 10.9.50.188):** tabs were white-on-`#e2e8f0` (generic `button{color:#fff}` leaking into `.tabs button`) → now `#c7d2fe` with dark text + `.active` indigo/white; `Files` starts active. `Actions`/`Code` panels were nested inside an unclosed `panel-files` div, so clicking them hid everything → added missing `</div>`; `showPanel(id,btn)` now toggles `.active`. Upload was duplicated (dead drop-box `fileInput` + separate `Choose File`/`Upload` form) → merged into one `<form>` wrapping the drop zone (`name=file` + `Upload to /` / `Upload here` submit, drag-drop fetch unchanged; list page likewise). `FAT / card` showed raw `32/3` → two lines via mapped `FAT12/16/32` + `SD1/SD2/SDHC` (SdFat `fatType() 12/16/32`, `card()->type() 0/1/2/3`). `Free space` now two lines (`free` / `total`) plus a gradient usage bar (`used%` from `freeBytes/totalBytes`). Sync list `row[512]→[1024]` kills the format-truncation warning. Zero warnings on both, `curl` HTML verified (`st-card/st-total/st-bar/tabB active`, single `Upload to /`, `</div><div id=panel-actions>` nest), upload `OK 8827 200` re-tested.
+- **Explorer GUI (both `WebSDModule` + `WebSDModuleAsync`, flashed live on async @ 10.9.50.188):** tabs were white-on-`#e2e8f0` (generic `button{color:#fff}` leaking into `.tabs button`) → now `#c7d2fe` with dark text + `.active` indigo/white; `Files` starts active. `Actions`/`Code` panels were nested inside an unclosed `panel-files` div, so clicking them hid everything → added missing `</div>`; `showPanel(id,btn)` now toggles `.active`. Upload was duplicated (dead drop-box `fileInput` + separate `Choose File`/`Upload` form) → merged into one `<form>` wrapping the drop zone (`name=file` + `Upload to /` / `Upload here` submit, drag-drop fetch unchanged; list page likewise). `FAT / card` showed raw `32/3` → two lines via mapped `FAT12/16/32` + `SD1/SD2/SDHC` (SdFat `fatType() 12/16/32`, `card()->type() 0/1/2/3`). `Free space` now two lines (`free` / `total`) plus a gradient usage bar (`used%` from `freeBytes/totalBytes`). Sync list `row[512]→[1024]` kills the format-truncation warning. Zero warnings on both, `curl` HTML verified (`st-card/st-total/st-bar/tabB active`, single `Upload to /`, `</div><div id=panel-actions>` nest), upload `OK 8827 200` re-tested.
 
 ## [0.1.15] - 2026-11-08
 
 ### Fixed
 
-- **Async download was 3.56 KiB/s — uncapped fill brings it to 10.0 KiB/s.** Investigation (ESPAsyncWebServer `WebResponses.cpp` + AsyncTCP `AsyncTCP.cpp`): `AsyncAbstractResponse::_ack` fills `space = tcp_sndbuf(_pcb)` per ACK/poll and defers while `_in_flight > space`; `CONFIG_ASYNC_TCP_POLL_TIMER 1` on a 2 Hz coarse timer polls at ~0.5 s. Capping the filler at 512 B wasted ~2/3 of every window → one ACK RTT per 512 B = 140 ms/fill. Now `want = maxLen` (full window). Small controls: 8,827 B PNG 3,509 → **13,296 B/s**; 1 MB 287 s → **102 s (10.0 KiB/s, hash-matched)**. Remaining gap to sync (14.7 KiB/s) is TCP-window/ACK serialization vs the bridge's own 128 B `txAvail` staging + 10 ms `STATUS` poll per I2C hop — per-fill cost now amortized, not removed.
+- **Async download was 3.56 KiB/s — uncapped fill brings it to 10.0 KiB/s.** Investigation (ESPAsyncWebServer `WebResponses.cpp` + AsyncTCP `AsyncTCP.cpp`): `AsyncAbstractResponse::_ack` fills `space = tcp_sndbuf(_pcb)` per ACK/poll and defers while `_in_flight > space`; `CONFIG_ASYNC_TCP_POLL_TIMER 1` on a 2 Hz coarse timer polls at ~0.5 s. Capping the filler at 512 B wasted ~2/3 of every window → one ACK RTT per 512 B = 140 ms/fill. Now `want = maxLen` (full window). Small controls: 8,827 B PNG 3,509 → **13,296 B/s**; 1 MB 287 s → **102 s (10.0 KiB/s, hash-matched)**. Remaining gap to sync (14.7 KiB/s) is TCP-window/ACK serialization vs the module's own 128 B `txAvail` staging + 10 ms `STATUS` poll per I2C hop — per-fill cost now amortized, not removed.
 
 ## [0.1.14] - 2026-11-07
 
@@ -105,21 +105,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Tested (ESP32 @ 1 MHz, DHCP 10.9.50.188, two shells: S1 Serial COM4 + S2 curl)
 
-- **Abort (5.6 MB `/VisualStudioSetup.exe`, kill after 3 s):** probe `api/status` returns immediately `rc 0`, no `task_wdt`, no reboot — twice (512 B fill). Bridge recovers on next `openFile` barrier (`state 4/txAvail 128` → `state 5` after next download).
+- **Abort (5.6 MB `/VisualStudioSetup.exe`, kill after 3 s):** probe `api/status` returns immediately `rc 0`, no `task_wdt`, no reboot — twice (512 B fill). module recovers on next `openFile` barrier (`state 4/txAvail 128` → `state 5` after next download).
 - **1 MB up:** `OK 1048576` in **49.25 s → 20.8 KiB/s** (sync twin: 19.0 KiB/s).
-- **1 MB down:** `1048576 B` in **287.4 s → 3.56 KiB/s (3648 B/s)**, SHA256 `fbbab289…` matches upload — byte-identical. Slower than sync (14.7 KiB/s) by ~4×: each fill pays one STATUS poll + one TCP-window wait. Tradeoff documented in `WebSDBridgeAsync/README.md`: async buys abort-safety + concurrent accepts, sync buys raw throughput on a single I2C serializer.
+- **1 MB down:** `1048576 B` in **287.4 s → 3.56 KiB/s (3648 B/s)**, SHA256 `fbbab289…` matches upload — byte-identical. Slower than sync (14.7 KiB/s) by ~4×: each fill pays one STATUS poll + one TCP-window wait. Tradeoff documented in `WebSDModuleAsync/README.md`: async buys abort-safety + concurrent accepts, sync buys raw throughput on a single I2C serializer.
 
 ## [0.1.13] - 2026-11-07
 
 ### Added
 
-- **`examples/WebSDBridgeAsync/`** — Explorer GUI twin on **ESPAsyncWebServer + AsyncTCP** (`ESP32Async/ESPAsyncWebServer@3.6.0` + `ESP32Async/AsyncTCP@3.3.2`, `platformio.ini` `[env:esp32async]`, `pio run -e esp32async`). Same endpoints/GUI/I2C 1 MHz/°F as the sync twin; `dest` rides as `?dest=` because Async parses multipart fields after the file part. Download uses `beginResponseStream` + `stream->write()` (AsyncTCP drops a vanished client instead of needing the sync 200 ms guard). Compiles SUCCESS, zero warnings, **87,832 B RAM / 1,129,547 B flash (86%)**. `examples/WebSDBridgeAsync/README.md` documents the sync-vs-async mapping so either tree is a drop-in.
+- **`examples/WebSDModuleAsync/`** — Explorer GUI twin on **ESPAsyncWebServer + AsyncTCP** (`ESP32Async/ESPAsyncWebServer@3.6.0` + `ESP32Async/AsyncTCP@3.3.2`, `platformio.ini` `[env:esp32async]`, `pio run -e esp32async`). Same endpoints/GUI/I2C 1 MHz/°F as the sync twin; `dest` rides as `?dest=` because Async parses multipart fields after the file part. Download uses `beginResponseStream` + `stream->write()` (AsyncTCP drops a vanished client instead of needing the sync 200 ms guard). Compiles SUCCESS, zero warnings, **87,832 B RAM / 1,129,547 B flash (86%)**. `examples/WebSDModuleAsync/README.md` documents the sync-vs-async mapping so either tree is a drop-in.
 
 ## [0.1.12] - 2026-11-07
 
 ### Changed
 
-- Explorer Die stat chips read **°F** (was K/°C); WebSDBridge I2C clock **400 kHz → 1 MHz (Fm+)**, upload abort discards the partial file and frees the bridge, download aborts on `client.connected()==false` with 200 ms socket timeout (two-shell abort capture: probe answers again immediately, previously hung).
+- Explorer Die stat chips read **°F** (was K/°C); WebSDModule I2C clock **400 kHz → 1 MHz (Fm+)**, upload abort discards the partial file and frees the module, download aborts on `client.connected()==false` with 200 ms socket timeout (two-shell abort capture: probe answers again immediately, previously hung).
 
 ### Tested (ESP32 @ 1 MHz, DHCP 10.9.50.188)
 
@@ -154,7 +154,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Explorer GUI made modern + complete** (`examples/WebSDBridge/`): gradient header with live-status pill, sticky top nav, stat cards (version / FAT+card / free clusters / STATUS state polled every 2 s), search filter, pagination styled, drag-&-drop upload zone (FormData POST to `/upload`), toast shell, dark-code panels with copyable C++/curl snippets and try-it links for every action. New coverage: `POST /action/clock|reboot|format` (danger-guarded), `GET /api/temp|adc` plus fuller Actions cards (append/query/dirs/version). Sketch stays zero-heap (`char[]`/`snprintf`, no heap Strings stored — framework temporaries copied immediately).
+- **Explorer GUI made modern + complete** (`examples/WebSDModule/`): gradient header with live-status pill, sticky top nav, stat cards (version / FAT+card / free clusters / STATUS state polled every 2 s), search filter, pagination styled, drag-&-drop upload zone (FormData POST to `/upload`), toast shell, dark-code panels with copyable C++/curl snippets and try-it links for every action. New coverage: `POST /action/clock|reboot|format` (danger-guarded), `GET /api/temp|adc` plus fuller Actions cards (append/query/dirs/version). Sketch stays zero-heap (`char[]`/`snprintf`, no heap Strings stored — framework temporaries copied immediately).
 
 ### Tested
 
@@ -164,7 +164,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **Explorer GUI** in `examples/WebSDBridge/` (still zero-heap): tabbed page with live `STATUS` polling tick, file browser (list/download/delete/upload/mkdir), Actions panel (append/file+text, rmdir, JSON size/exists shortcuts), and Code examples panel (listDir/write+append/queries/directories snippets + curl). New endpoints: `POST /action/mkdir|rmdir|append`, `GET /api/exists` (`exists`+`isDirectory`). Sketch is now heavily commented (header: circuit, sizing, read guide; per-handler one-op banners; upload two-callback rationale).
+- **Explorer GUI** in `examples/WebSDModule/` (still zero-heap): tabbed page with live `STATUS` polling tick, file browser (list/download/delete/upload/mkdir), Actions panel (append/file+text, rmdir, JSON size/exists shortcuts), and Code examples panel (listDir/write+append/queries/directories snippets + curl). New endpoints: `POST /action/mkdir|rmdir|append`, `GET /api/exists` (`exists`+`isDirectory`). Sketch is now heavily commented (header: circuit, sizing, read guide; per-handler one-op banners; upload two-callback rationale).
 
 ### Tested
 
@@ -174,7 +174,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **M5 functional demo `examples/WebSDBridge/`** (ESP32 Wi-Fi WebServer over the bridge, adapted from `Legacy_Code/ESP8266_i2c-sdcard_webserver`): zero-heap sketch (`char[]` paths/buffers, fixed `DirEntry[16]`, bounded `snprintf`, pulls HTML/JSON via the `WebServer` upload/drain callbacks); browser `/` + `/listSDCard` (paginated, upload-to-dir form) + `/upload` (multipart `file` → `bridge "w"`, streaming 128 B) + `/download?file=…` (Content-Length + 128 B chunks) + `/deleteFile` POST + `/api/status|version|info|size|list` JSON for curl.
+- **M5 functional demo `examples/WebSDModule/`** (ESP32 Wi-Fi WebServer over the module, adapted from `Legacy_Code/ESP8266_i2c-sdcard_webserver`): zero-heap sketch (`char[]` paths/buffers, fixed `DirEntry[16]`, bounded `snprintf`, pulls HTML/JSON via the `WebServer` upload/drain callbacks); browser `/` + `/listSDCard` (paginated, upload-to-dir form) + `/upload` (multipart `file` → `module "w"`, streaming 128 B) + `/download?file=…` (Content-Length + 128 B chunks) + `/deleteFile` POST + `/api/status|version|info|size|list` JSON for curl.
 
 ### Tested
 
@@ -189,7 +189,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `I2CSDBridge::fileSize` moved outside the tiny cull (tiny surface includes `size`).
+- `I2CmicroSD::fileSize` moved outside the tiny cull
 
 ### Tested (PIO 6.2.0, atmelavr 7.3.0 exactly, both toolchains)
 
@@ -218,7 +218,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Tested
 
 - **ESP32 bench:** `BasicReadWrite PASS` (65,536 B, 0 mismatches, hash `D660AF09` @ 400 kHz), `FileSizeCheck PASS` (FILE_SIZE=17, P1+P2 verify @ 400 kHz), `LegacyOps @ 100 kHz PASS` (17/17 + battery, from M2), `LegacyOps @ 400 kHz alegtest PASS` (17/17).
-- **Known flakes (deferred):** `LongFileName` deep-path (`d3` ≈157 chars) open times out under bursts (bridge op-queue; M2 `alistdir` LFN battery already green at 100 kHz); `AbruptRecovery` fresh round-trip OK after 7 s silence (barrier re-sync proven) but aborted-prefix size read is flaky under rapid op bursts (opDone/result race, needs M3/M4 driver-side hardening + `FILE_SIZE`-retry).
+- **Known flakes (deferred):** `LongFileName` deep-path (`d3` ≈157 chars) open times out under bursts (module op-queue; M2 `alistdir` LFN battery already green at 100 kHz); `AbruptRecovery` fresh round-trip OK after 7 s silence (barrier re-sync proven) but aborted-prefix size read is flaky under rapid op bursts (opDone/result race, needs M3/M4 driver-side hardening + `FILE_SIZE`-retry).
 - **Uno compile (arduino-cli):** all 4 examples + RoundTrip/LegacyOps compile (BasicReadWrite 11,478 B / 799 B globals, FileSizeCheck 10,840/771, LongFileName 13,084/1,065, AbruptRecovery 11,626/765).
 
 ### Build (tests, both toolchains)
@@ -229,9 +229,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **M2 legacy queries + dirs + info** (`src/ATtiny3224_I2C_SD_Bridge.{h,cpp}`): `fileSize`/`exists`/`isDirectory` via STATUS.result latch (v18.7.3), `mkdir/rmdir/remove` (0x09/0x0A/0x0B), `version` (0x0F), `temperatureK` (0x17), `adcPA5` (0x18), `cardInfo` (0x29, LE), `setClockTime` (0x0E), `reboot` (0x2F), `format(mode)` (0x28, explicit, no token).
-- **Append (MUST):** `openFile(p,"a")` → legacy **append 0x04**, one ≤64 B chunk per atomic APPEND transaction (bridge RX limit); `File` mode `2`. `read()` on an append handle returns `INVALID`.
-- **Directory listing (MUST):** `listDir(path, out, outCap)` enumerates the v18.7.6 `0x08` TX-stream (`F`/`D` + NUL basename + 4 B size LE, `0xFF` term), streaming state-machine parse (names capped 63, no 4 KB buffer); empty ⇒ 0/OK, missing/file-as-dir ⇒ 0/OPEN_FAIL (bridge reports `ST_ERROR`+`ERR_NONE`, checked explicitly, barrier error preserved).
+- **Legacy queries + dirs + info** (`src/I2C_microSD_Expansion.{h,cpp}`): file/exists/size/directory queries, mkdir/rmdir/remove, version, temperature, ADC, card info, clock, reboot, format.
+- **Append (MUST):** `openFile(p,"a")` → legacy **append 0x04**, one ≤64 B chunk per atomic APPEND transaction (module RX limit); `File` mode `2`. `read()` on an append handle returns `INVALID`.
+- **Directory listing (MUST):** `listDir(path, out, outCap)` enumerates the v18.7.6 `0x08` TX-stream (`F`/`D` + NUL basename + 4 B size LE, `0xFF` term), streaming state-machine parse (names capped 63, no 4 KB buffer); empty ⇒ 0/OK, missing/file-as-dir ⇒ 0/OPEN_FAIL (module reports `ST_ERROR`+`ERR_NONE`, checked explicitly, barrier error preserved).
 - **Timing/errors/recovery (§3.3):** `timeoutScaled = base × 100000/sclHz` but **never below `base`** (harness waits fixed 15 s; worker time doesn't track I2C clock — fixed a 1 MHz false-timeout); ≥2× below 50 kHz Sm, cap 120 s; Wire error table (0/1/2/3/4/5) in `normalizeWire`; bus-busy stub + address probe in `begin()` (full 9-clock USI equiv in M4); path table (length-only gate; SdFat handles `/`, case, LFN 259).
 - **Tests:** `tests/LegacyOps/` — full `alegtest` 17 checks + `alistdir` battery (populated 3 LFN / empty / missing / file-as-dir) + `version/temp/adc/cardInfo`; `FILE_SIZE` before `READ` with exact verify.
 
@@ -253,6 +253,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **M0 scaffold:** `library.properties`, `README.md`, `CHANGELOG.md`, MIT `LICENSE`, GitHub Actions `.github/workflows/compile.yml`, `src/protocol.h` + `src/I2C_SDBridge_Config.h` (headers only), `src/I2C_SDBridge.h` stub, `tests/compile_all.sh`, `tools/check_rules.sh`, `docs/toolchain.md`.
+- **M0 scaffold:** `library.properties`, `README.md`, `CHANGELOG.md`, MIT `LICENSE`, GitHub Actions `.github/workflows/compile.yml`, `src/protocol.h` + `src/I2C_microSD_Expansion_Config.h` (headers only), `src/I2C_microSD_Expansion.h`, `tests/compile_all.sh`, `tools/check_rules.sh`, `docs/toolchain.md`.
 - Dual-toolchain pins: PlatformIO **6.2.0** + arduino-cli **1.5.1** (see `docs/toolchain.md`).
-- Bridge requirement: firmware **>= 18.7.6** (protocol rev 2).
+- module requirement: firmware **>= 18.7.6** (protocol rev 2).
+
+
+
+

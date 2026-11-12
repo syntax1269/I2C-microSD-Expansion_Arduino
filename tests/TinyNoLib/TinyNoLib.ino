@@ -1,4 +1,4 @@
-// TinyNoLib.ino — M4 baseline (**without** the bridge library).
+// TinyNoLib.ino — M4 baseline (**without** the module library).
 // Same pin/LED shape as TinyCompile, no #include of the library, no I2C.
 #include <Arduino.h>
 void setup() {
@@ -7,3 +7,7 @@ void setup() {
 }
 
 void loop() {}
+
+
+
+

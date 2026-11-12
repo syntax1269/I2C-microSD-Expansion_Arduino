@@ -1,39 +1,50 @@
-// WebSDBridgeAsync.ino — ESP32 AsyncWebServer twin of WebSDBridge.
-// Same ATtiny3224 I2C SD Card Bridge demo (firmware v18.7.6+, rev 2),
-// same GUI/endpoints, but on ESPAsyncWebServer + AsyncTCP instead of the
-// synchronous Arduino WebServer. Two examples, two HTTP stacks — same
-// bridge library underneath.
-//
-//   WebSDBridge        -> #include <WebServer.h>     g_server.handleClient()
-//   WebSDBridgeAsync   -> #include <ESPAsyncWebServer.h> (this file)
+// WebSDModule.ino — ESP32 Wi-Fi WebServer + Explorer GUI for the I²C microSD Expansion
+// I²C microSD Expansion module (firmware v18.7.6+, protocol rev 2).
 //
 // WHAT THIS SKETCH IS
 // --------------------
 // A functional demo *and* a tiny graphical explorer. The ESP32 is the
-// I2C master on GPIO21(SDA)/GPIO22(SCL) to the bridge at 0x6E.
-// On boot it (1) joins Wi-Fi, (2) probes the bridge version, (3) starts
-// AsyncWebServer on port 80. Open http://<DHCP-IP>/ for the Explorer GUI
-// or curl the /api/* endpoints. Endpoints are served from AsyncTCP
-// callback context (not loop()), so a slow I2C read holds one AsyncTCP
-// callback — the TCP stack drops a vanished client instead of wedging
-// the way the sync demo did before its 200 ms socket-timeout guard.
+// I2C master on GPIO21(SDA)/GPIO22(SCL) to the module at 0x6E. When the
+// sketch boots it (1) joins Wi-Fi, (2) asks the module for its version +
+// card info so the Serial console proves the I2C path is alive, (3) starts a
+// WebServer on port 80. Open http://<DHCP-IP>/ in a browser (or curl the
+// /api/* endpoints) to explore every module function through forms instead of
+// writing a new sketch. Each GUI panel shows the exact C++ call that the
+// button triggers, so copying it into a sketch is one paste.
 //
-// FRAMEWORK HEAP HONESTY
-// ----------------------
-// The *library* is still zero-heap (§4: fixed char[], no malloc/new/String).
-// ESPAsyncWebServer itself is header-heavy + String-based internally —
-// request bodies, filenames, URLs, and every send() allocate. This sketch
-// copies every framework String into a fixed char[] immediately and lets
-// the temporary die, so the only heap in our code is the one the HTTP
-// stack owns. If you need a shipping product, keep the sync demo's
-// mental model: the bridge calls are small (one 64 B I2C hop), the HTTP
-// layer is just a thin shell.
+// ZERO-HEAP / LIBRARY RULES (§4) — also followed in this sketch
+// --------------------------------------------------------------
+//   * All paths/buffers are fixed `char[]` (260 B path, 128 B network chunk,
+//     4 KB HTML page); `snprintf` is the only formatter used.
+//   * No `malloc/free/realloc/calloc/new/delete`, no STL, no exceptions,
+//     no RTTI, no iostream. `extern "C"` is used only by the library API.
+//   * All multi-byte little-endian fields are packed by shifts (see
+//     I2C_microSD_Expansion.cpp), never by unsafe struct copies.
+//   * The WebServer framework does hold heap text temporaries internally
+//     (`arg()/uri()` return heap strings); this sketch copies them into our
+//     fixed buffers inside the copy loop and drops the temporary, so no
+//     `String`/vector is ever stored in our code.
+//   * I2C never blocks the Wi-Fi task indefinitely: every module call is one
+//     flow-paced transaction with a clock-scaled timeout (§3.3).
 //
-// I2C CLOCK: 1 MHz Fm+ (bridge.begin(0x6E, 1000000)). Both demos run at
-// 1 MHz now; sync measured 19.0 KiB/s up / 14.7 KiB/s down for 1 MB at
-// 1 MHz. Async runs the same 128 B chunks, but the TCP task can accept
-// another connection while one streams — the bench for this twin is to
-// re-run the 1 MB up/down + two-shell abort and compare.
+// HOW TO READ THIS FILE (for the next person)
+// -------------------------------------------
+//   main flow        → setup()/loop() at the bottom.
+//   path helpers     → joinPath/dirOf/baseOf/mimeOf (pure char[], no heap).
+//   transport glue   → copyArg/copyUri (only String touchpoints, immediate copy).
+//   HTTP handlers    → handleRoot/handleList/handle* (each is tiny and
+//                      self-contained; they do one module op, not two).
+//   API handlers     → handleApi* (JSON for curl: status/version/info/size/list).
+//   upload is special→ the two-callback multipart streaming pair (see
+//                      handleUploadPiece/handleUploadPost comments).
+//
+// CIRUIT (breadboard or PCB, no external shifter — the module PCB level-
+// shifts both sides: 3.3 V rail to the SD side, host 3.3/5 V logic accepted)
+//   ESP32 GPIO21 (SDA) ── PA2 (SDA)   module 0x6E
+//   ESP32 GPIO22 (SCL) ── PA3 (SCL)   no external pull-ups (none fitted, use host internal)
+//   GND common, module powered from 5V OR 3.3V (one only, never both).
+//   module.begin(0x6E, 400000) below picks Fm; use 100000 for Sm or 1000000
+//   for Fm+. ATtiny85 Tinyi2cStorage is ≤100 kHz only (see docs/protocol.md).
 //
 // CURL SMOKE TESTS (replace <ip> with the DHCP serial line)
 //   curl -s http://<ip>/api/version
@@ -41,34 +52,34 @@
 //   curl -s "http://<ip>/api/list?DIR=/"
 //   curl -F file=@test.txt http://<ip>/upload
 //   curl -o out.bin "http://<ip>/download?file=/test.txt"
+//   curl -s -X POST -d "file=/test.txt" http://<ip>/deleteFile
 
 #include <WiFi.h>
-#include <AsyncTCP.h>
-#include <ESPAsyncWebServer.h>
-#include <esp_task_wdt.h>
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <WebServer.h>
+#include <I2C_microSD_Expansion.h>
 
 // ---------------------------------------------------------------------------
-// Configuration. Change SSID/PASS to your AP.
+// Configuration. Change SSID/PASS to your AP. The bench exports these as
+// strings so you can keep them in this file (a real product would move them to
+// NVS/EEPROM — out of scope for the demo).
 // ---------------------------------------------------------------------------
-#define BRIDGE_ADDR 0x6E
+#define MODULE_ADDR 0x6E
 #define SSID_TEXT "Cybus Industries Network"
 #define PASS_TEXT "CyB3Rm3n"
 
-// Buffers are compile-time sized so the linker proves no heap growth in
-// *our* code (the Async stack still owns heap internally).
-// MAX_PATH matches protocol.h (Filename[260] on the bridge).
+// Buffers are compile-time sized so the linker proves no heap growth.
+// MAX_PATH matches protocol.h (Filename[260] on the module).
 #define MAX_PATH 260
 #define MAX_ENTRIES 16          // one listing page fits in g_entries
-#define IO_BUFSZ 128            // one HTTP chunk == one bridge TX drain
+#define IO_BUFSZ 128            // one HTTP chunk == one module TX drain
 #define HTML_BUFSZ 16384        // largest single HTML page we ever build
 
-// Global driver + async HTTP server.
-static I2CSDBridge g_bridge;
-static AsyncWebServer g_server(80);
+// Global driver + HTTP server. `static` keeps construction order sane on ESP32.
+static I2CmicroSD g_module;
+static WebServer g_server(80);
 
-// Upload streaming state: ESPAsyncWebServer calls the upload callback per
-// multipart chunk, so the open File* must live across callbacks.
+// Upload streaming state: the ESP32 WebServer calls handleUploadPiece() once
+// per multipart chunk, so the open File* must live across callbacks.
 static File *g_upload = nullptr;
 static bool g_upload_ok = false;
 static uint32_t g_upload_bytes = 0;
@@ -76,16 +87,11 @@ static uint32_t g_upload_bytes = 0;
 // One listing page. DirEntry.name is 64 B (LFN truncated) — see protocol.h.
 static DirEntry g_entries[MAX_ENTRIES];
 
-// Copies an AsyncWebServerRequest param into a fixed buffer. The framework
-// returns heap text; we copy it out char-by-char here so the temporary can
-// die immediately (the sketch never stores heap text).
-static void copyArg(AsyncWebServerRequest *req, const char *key, char *dst,
-                    size_t cap) {
-  if (!req->hasParam(key)) {
-    dst[0] = '\0';
-    return;
-  }
-  String s = req->getParam(key)->value();
+// Copies a WebServer `arg` into a fixed buffer. The framework returns heap
+// text; we copy it out char-by-char here so the temporary can die immediately
+// (the sketch never stores heap text).
+static void copyArg(const char *key, char *dst, size_t cap) {
+  auto s = g_server.arg(key);
   const char *p = s.c_str();
   size_t n = 0;
   while (n + 1 < cap && p[n] != '\0') {
@@ -95,10 +101,10 @@ static void copyArg(AsyncWebServerRequest *req, const char *key, char *dst,
   dst[n] = '\0';
 }
 
-// Copies the request URL likewise. `const char*` is only valid until the
-// next framework call, so we never keep a pointer across handler code.
-static void copyUri(AsyncWebServerRequest *req, char *dst, size_t cap) {
-  String s = req->url();
+// Copies the request URI likewise. `const char*` is only valid until the next
+// framework call, so we never keep a pointer across handler code.
+static void copyUri(char *dst, size_t cap) {
+  auto s = g_server.uri();
   const char *p = s.c_str();
   size_t n = 0;
   while (n + 1 < cap && p[n] != '\0') {
@@ -184,83 +190,56 @@ static const char *mimeOf(const char *p) {
   return "application/octet-stream";
 }
 
-// 303 See Other helper for Async (beginResponse + Location header).
-static void redirect303(AsyncWebServerRequest *req, const char *loc) {
-  AsyncWebServerResponse *res = req->beginResponse(303);
-  res->addHeader("Location", loc);
-  req->send(res);
-}
-
-// Streams one file to the client via a callback response (ESPAsyncWebServer
-// "Respond with file content using a callback"): the handler opens the file
-// and returns immediately; the TCP engine calls the fill-callback only when
-// its send window has space, so each I2C read is one short 128 B hop in the
-// async_tcp task. Handlers must not block, delay, or yield waiting for data
-// (ESPAsyncWebServer docs) — the bridge read *is* the data source, so one
-// short read per fill is the intended pattern.
-//
-// Abort story (Async): if the client dies, the engine simply stops calling
-// the callback and deletes the response. The RAII guard below owns the
-// bridge File* (captured by value into the lambda) and fileClose()s it on
-// destruction, so an aborted 5.6 MB download frees the bridge without a
-// wedged socket. Unlike the sync demo, no client.connected() poll or 200 ms
-// socket-timeout guard is needed.
-// Watchdog (found by two-shell capture 2026-11-07): the previous blocking
-// stream->write loop starved async_tcp (task_wdt -> reboot). Feeding alone
-// was not enough because the loop occupied the TCP task for minutes; the
-// callback pattern above keeps each task slice < ~50 ms.
-static void serveFile(AsyncWebServerRequest *req, const char *path, bool download) {
-  if (!g_bridge.exists(path)) {
-    req->send(404, "text/html", "Not found");
+// Streams one file to the client: openFile("r") + set content length, then
+// 128 B fileRead + sendContent chunks until size hits zero. The final empty
+// sendContent() tells the HTTP layer the body is done (chunked framing).
+// Abort-safe (two-shell capture 2026-11-07): the loop polls
+// g_server.client().connected() each 128 B so a curl/browser abort (half-
+// downloaded 5.6 MB file) frees the module instead of wedging handleClient().
+static void serveFile(const char *path, bool download) {
+  if (!g_module.exists(path)) {
+    g_server.send(404, "text/html", "Not found");
     return;
   }
   const char *mime = download ? "application/octet-stream" : mimeOf(path);
-  uint32_t sz = g_bridge.fileSize(path);
-  File *f = openFile(&g_bridge, path, "r");
+  uint32_t sz = g_module.fileSize(path);
+  File *f = openFile(&g_module, path, "r");
   if (!f) {
-    req->send(500, "text/plain", "open failed");
+    g_server.send(500, "text/plain", "open failed");
     return;
   }
-  // Capture f + sz by value into the lambda (the docs' segfault trap is
-  // capturing a reference to a stack File that dies with the handler).
-  // sz == 0 is legal (empty file): the engine needs no callback.
-  if (sz == 0) {
-    fileClose(f);
-    req->send(200, mime, "");
-    return;
+  g_server.setContentLength(sz);
+  g_server.send(200, mime, "");
+  {
+    WiFiClient client = g_server.client();
+    if (client) client.setTimeout(200);  // sendContent must not wedge on a dead socket
   }
-  AsyncWebServerResponse *res = req->beginResponse(
-      mime, sz, [f, sz](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
-        // index = bytes already sent by the engine. Read at most one
-        // 128 B I2C hop per fill; never delay/yield waiting for TCP space
-        // — the engine re-calls us when space frees.
-        esp_task_wdt_reset();
-        // Use the full window the engine offers (typically tcp_sndbuf).
-        // Capping at 512 wasted ~2/3 of every window and forced one ACK
-        // round-trip per 512 B — the 3.56 KiB/s bottleneck.
-        // fileRead(>128) still chunks internally on txAvail, so one fill
-        // may take ~150 ms worst-case — still watchdog-safe per slice
-        // because each STATUS poll is <=10 ms and we feed per fill.
-        size_t want = maxLen;
-        size_t remain = (size_t)sz - index;
-        if (want > remain) want = remain;
-        if (want == 0) return 0;
-        size_t n = fileRead(f, buffer, want);
-        if (n == 0) {
-          Serial.println("download stream error (0 read)");
-          return 0;
-        }
-        if (index + n >= (size_t)sz) fileClose(f);
-        return n;
-      });
-  if (download) {
-    char da[320];
-    char base[MAX_PATH];
-    baseOf(path, base, sizeof(base));
-    snprintf(da, sizeof(da), "attachment; filename=\"%s\"", base);
-    res->addHeader("Content-Disposition", da);
+  static uint8_t buf[IO_BUFSZ];
+  uint32_t left = sz;
+  bool err = false;
+  while (left > 0) {
+    // Abort guard: if the TCP client vanished (curl -m, browser close),
+    // stop streaming immediately; the module is freed and the server stays
+    // responsive (verified with the second curl shell + Serial monitor).
+    WiFiClient client = g_server.client();
+    if (client && !client.connected()) {
+      Serial.println("download: client disconnected, abort stream + free module");
+      err = true;
+      break;
+    }
+    size_t want = left > sizeof(buf) ? sizeof(buf) : (size_t)left;
+    size_t n = fileRead(f, buf, want);
+    if (n == 0) {
+      err = true;
+      break;
+    }
+    g_server.sendContent((const char *)buf, n);
+    left -= (uint32_t)n;
+    yield();  // let the TCP stack flush; without this big files stall
   }
-  req->send(res);
+  fileClose(f);
+  if (!err) g_server.sendContent("");
+  if (err) Serial.println("download stream error");
 }
 
 // --- Code-example snippets shown in the GUI ("what to paste into a sketch") ---
@@ -269,27 +248,27 @@ static void serveFile(AsyncWebServerRequest *req, const char *path, bool downloa
 static const char kExampleList[] =
     "<pre>// List a directory (DirEntry: name[64], isDir, size)\n"
     "DirEntry e[16];\n"
-    "uint8_t n = bridge.listDir(\"/\", e, 16);\n"
+    "uint8_t n = module.listDir(\"/\", e, 16);\n"
     "for (uint8_t i = 0; i &lt; n; i++) {\n"
     "  Serial.println(e[i].name);  // + e[i].isDir / e[i].size\n"
     "}</pre>";
 static const char kExampleWrite[] =
     "<pre>// Write + append (append is always legacy 0x04, never 0x21)\n"
-    "File* w = openFile(&amp;bridge, \"/LOG.TXT\", \"w\");\n"
+    "File* w = openFile(&amp;module, \"/LOG.TXT\", \"w\");\n"
     "fileWrite(w, (const uint8_t*)\"hello \", 6);\n"
     "fileClose(w);\n"
-    "File* a = openFile(&amp;bridge, \"/LOG.TXT\", \"a\");\n"
+    "File* a = openFile(&amp;module, \"/LOG.TXT\", \"a\");\n"
     "fileWrite(a, (const uint8_t*)\"again\\n\", 6);\n"
     "fileClose(a);</pre>";
 static const char kExampleQuery[] =
     "<pre>// Queries use the STATUS.result latch (v18.7.3)\n"
-    "uint32_t sz = bridge.fileSize(\"/LOG.TXT\");\n"
-    "bool ex = bridge.exists(\"/LOG.TXT\");\n"
-    "bool d  = bridge.isDirectory(\"/DATA\");</pre>";
+    "uint32_t sz = module.fileSize(\"/LOG.TXT\");\n"
+    "bool ex = module.exists(\"/LOG.TXT\");\n"
+    "bool d  = module.isDirectory(\"/DATA\");</pre>";
 static const char kExampleDir[] =
     "<pre>// Directories (SdFat semantics: / absolute, case-insensitive)\n"
-    "bridge.mkdir(\"/DATA\");\n"
-    "bridge.rmdir(\"/DATA\");  // must be empty</pre>";
+    "module.mkdir(\"/DATA\");\n"
+    "module.rmdir(\"/DATA\");  // must be empty</pre>";
 
 // Root page = the GUI shell. Keep it under HTML_BUFSZ: every form target is
 // one of the handlers below, so clicking a button is itself the example.
@@ -338,10 +317,10 @@ static const char kCss[] =
     ".toast.show{transform:none;opacity:1}"
     "</style>";
 
-static void handleRoot(AsyncWebServerRequest *req) {
+static void handleRoot() {
   static char buf[HTML_BUFSZ];
   char dir[32] = "/";
-  uint8_t count = g_bridge.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t count = g_module.listDir(dir, g_entries, MAX_ENTRIES);
   char table[4096];
   int tn = snprintf(table, sizeof(table),
                     "<table id=fileTable><thead><tr><th>Type</th><th>Name</th><th>Size</th></tr></thead><tbody>");
@@ -363,11 +342,11 @@ static void handleRoot(AsyncWebServerRequest *req) {
   snprintf(table + tn, sizeof(table) - (size_t)tn, "</tbody></table>");
   int n = snprintf(buf, sizeof(buf),
                    "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name=viewport content='width=device-width,initial-scale=1'>"
-                   "<title>Bridge Explorer (Async) — ATtiny3224</title>%s</head><body>"
+                   "<title>module Explorer — I²C microSD Expansion</title>%s</head><body>"
                    // -- Gradient header: title + live status pill --
                    "<header class=site><div class=wrap>"
-                   "<h1 style='margin:0;font-size:26px'>🌉 ATtiny3224 I2C SD Bridge — Explorer (Async)</h1>"
-                   "<p style='margin:6px 0 0;opacity:.92'>Bridge at <b>0x6E</b> · ESP32 (GPIO21/22 · 1 MHz · ESPAsyncWebServer+AsyncTCP) · every button is a live example</p>"
+                   "<h1 style='margin:0;font-size:26px'>🌉 I²C microSD Expansion — Explorer</h1>"
+                   "<p style='margin:6px 0 0;opacity:.92'>module at <b>0x6E</b> · ESP32 (GPIO21/22 · 400 kHz) · every button is a live example</p>"
                    "<p>status: <span id=status class=pill>…</span></p>"
                    "</div></header>"
                    "<nav class=top><div class=wrap>"
@@ -376,7 +355,7 @@ static void handleRoot(AsyncWebServerRequest *req) {
                    "<main class=wrap>"
                    // -- Stat cards (populated by the table below via JS tick) --
                    "<section class=grid id=stats>"
-                   "<div class=stat><b id=st-version>—</b><span>Bridge version (0x0F)</span></div>"
+                   "<div class=stat><b id=st-version>—</b><span>module version (0x0F)</span></div>"
                    "<div class=stat><b id=st-fat>—</b><span class=sub id=st-card>—</span><span class=lbl>FAT / card</span></div>"
                    "<div class=stat><b id=st-free>—</b><span class=sub id=st-total>—</span><span class=bar><i id=st-bar></i></span><span class=lbl>Free space</span></div>"
                    "<div class=stat><b id=st-state>—</b><span>STATUS state</span></div>"
@@ -392,29 +371,29 @@ static void handleRoot(AsyncWebServerRequest *req) {
                    "<button class=ghost onclick=\"location.href='/listSDCard?DIR=/'\">↗ Full explorer</button></div>"
                    "<div class=crumbs><span>/</span></div>"
                    "%s"
-                   "<form method='POST' action='/upload?dest=/' enctype='multipart/form-data' id=uploadForm>"
+                   "<form method='POST' action='/upload' enctype='multipart/form-data' id=uploadForm>"
                    "<div class=drop id=dropUpload><input type='file' name='file' id=fileInput> <button type='submit'>Upload to /</button>"
                    "<div style='margin-top:6px;color:var(--muted);font-size:13px'>Drag &amp; drop a file onto this box to upload instantly.</div></div></form>"
                    "<form method='POST' action='/action/mkdir'>"
                    "<input name='dir' placeholder='/NEWDIR'><button>mkdir</button></form></div>"
                    // -- Panel: Actions --
-                   "<div id=panel-actions class=panel style='display:none'><h2>⚙️ Bridge actions</h2>"
+                   "<div id=panel-actions class=panel style='display:none'><h2>⚙️ module actions</h2>"
                    "<div class=grid>"
                    "<div class=card style='box-shadow:none'><h3>Append</h3><p class=muted>legacy append 0x04 (never truncates)</p>"
                    "<form method='POST' action='/action/append'><input name='file' placeholder='/LOG.TXT' required>"
                    "<input name='text' placeholder='text'><button>append</button></form>"
-                   "<pre>// openFile(&amp;bridge, \"/LOG.TXT\", \"a\");\n// fileWrite(a, text, n); fileClose(a);</pre></div>"
+                   "<pre>// openFile(&amp;module, \"/LOG.TXT\", \"a\");\n// fileWrite(a, text, n); fileClose(a);</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Query</h3><p class=muted>exists / isDir / size</p>"
                    "<form method='GET' action='/api/exists'><input name=file placeholder='/LOG.TXT'><button>exists?</button></form>"
                    "<form method='GET' action='/api/size'><input name=file placeholder='/LOG.TXT'><button>size?</button></form>"
-                   "<pre>// size: bridge.fileSize(\"/LOG.TXT\");</pre></div>"
+                   "<pre>// size: module.fileSize(\"/LOG.TXT\");</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Directories</h3><p class=muted>mkdir / rmdir (empty only)</p>"
                    "<form method='POST' action='/action/mkdir'><input name='dir' placeholder='/NEWDIR'><button>mkdir</button></form>"
                    "<form method='POST' action='/action/rmdir'><input name='dir' placeholder='/DATA'><button>rmdir</button></form>"
-                   "<pre>// bridge.mkdir(\"/DATA\");  bridge.rmdir(\"/DATA\");</pre></div>"
+                   "<pre>// module.mkdir(\"/DATA\");  module.rmdir(\"/DATA\");</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Version</h3><p class=muted>0x0F read</p>"
                    "<p><a href='/api/version'>open /api/version</a></p>"
-                   "<pre>// char v[24]; bridge.version(v, 24);</pre></div>"
+                   "<pre>// char v[24]; module.version(v, 24);</pre></div>"
                    "</div>"
                    "<p class=muted>Try-it (curl):<br><code>curl 'http://&lt;ip&gt;/api/status'</code> · "
                    "<code>curl 'http://&lt;ip&gt;/api/info'</code></p>"
@@ -423,7 +402,7 @@ static void handleRoot(AsyncWebServerRequest *req) {
                    "<h3>listDir</h3>%s<h3>write/append</h3>%s<h3>queries</h3>%s<h3>directories</h3>%s"
                    "<h3>curl</h3><pre>curl -F file=@test.txt http://&lt;ip&gt;/upload\ncurl -o test.txt 'http://&lt;ip&gt;/download?file=/test.txt'\n"
                    "curl 'http://&lt;ip&gt;/listSDCard?DIR=/'</pre></div>"
-                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I2C SD Bridge v18.7.6 · protocol rev 2 · ESPAsyncWebServer demo (twin of WebSDBridge)</footer>"
+                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I²C microSD Expansion v18.7.6 · protocol rev 2 · zero-heap host library</footer>"
                    "<div id=toast class=toast></div><script>"
                    "function showPanel(id,btn){for(const p of ['files','actions','code']){"
                    "document.getElementById('panel-'+p).style.display=(p===id?'block':'none');}"
@@ -455,8 +434,8 @@ static void handleRoot(AsyncWebServerRequest *req) {
                    "drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));"
                    "drop.addEventListener('drop',async e=>{e.preventDefault();drop.classList.remove('drag');"
                    "const f=e.dataTransfer.files[0];if(!f)return;"
-                   "const fd=new FormData();fd.append('file',f);"
-                   "const r=await fetch('/upload?dest=/',{method:'POST',body:fd});"
+                   "const fd=new FormData();fd.append('file',f);fd.append('dest','/');"
+                   "const r=await fetch('/upload',{method:'POST',body:fd});"
                    "const t=await r.text();alert(t);});"
                    "// search filter for the file table (client-side only)"
                    "function filterTable(q){for(const row of document.querySelectorAll('table tbody tr')){"
@@ -466,30 +445,29 @@ static void handleRoot(AsyncWebServerRequest *req) {
                    kCss, table, kExampleList, kExampleWrite, kExampleQuery, kExampleDir);
   if (n < 0) n = 0;
   if ((size_t)n >= sizeof(buf)) n = (int)sizeof(buf) - 1;
-  buf[n] = '\0';
-  req->send(200, "text/html", String(buf));
+  g_server.send(200, "text/html", buf);
 }
 
 // GET /listSDCard?DIR=/&page=&perPage= — directory table with a per-dir
 // upload form. Pagination keeps the HTML under HTML_BUFSZ on huge roots.
-static void handleList(AsyncWebServerRequest *req) {
+static void handleList() {
   static char dir[MAX_PATH];
-  if (req->hasParam("DIR")) copyArg(req, "DIR", dir, sizeof(dir));
+  if (g_server.hasArg("DIR")) copyArg("DIR", dir, sizeof(dir));
   else {
     dir[0] = '/';
     dir[1] = '\0';
   }
   int page = 1;
-  if (req->hasParam("page")) page = req->getParam("page")->value().toInt();
+  if (g_server.hasArg("page")) page = g_server.arg("page").toInt();
   if (page < 1) page = 1;
   int perPage = 20;
-  if (req->hasParam("perPage")) perPage = req->getParam("perPage")->value().toInt();
+  if (g_server.hasArg("perPage")) perPage = g_server.arg("perPage").toInt();
   if (perPage < 1) perPage = 20;
   static char html[HTML_BUFSZ];
   int n = snprintf(html, sizeof(html),
                    "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name=viewport content='width=device-width,initial-scale=1'>"
-                   "<title>Files in %s — Bridge Explorer</title>%s</head><body>"
-                   "<header class=site><div class=wrap><h1 style='margin:0'>📁 %s</h1><p style='margin:6px 0 0;opacity:.9'>Bridge 0x6E explorer · <a href='/' style='color:#fff;text-decoration:underline'>Home</a></p></div></header>"
+                   "<title>Files in %s — module Explorer</title>%s</head><body>"
+                   "<header class=site><div class=wrap><h1 style='margin:0'>📁 %s</h1><p style='margin:6px 0 0;opacity:.9'>module 0x6E explorer · <a href='/' style='color:#fff;text-decoration:underline'>Home</a></p></div></header>"
                    "<nav class=top><div class=wrap><a href='/'>Home</a><a href='/listSDCard?DIR=/'>Files</a>"
                    "<a href='/api/status'>Status</a><a href='/api/info'>Card info</a></div></nav>"
                    "<main class=wrap><div class=card><div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'>"
@@ -505,7 +483,7 @@ static void handleList(AsyncWebServerRequest *req) {
              "<p><a href='/listSDCard?DIR=%s'>&#8592; Up</a></p>", parent);
   }
   n += (int)strlen(html + n);
-  uint8_t total = g_bridge.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t total = g_module.listDir(dir, g_entries, MAX_ENTRIES);
   char row[1024];
   snprintf(html + n, sizeof(html) - (size_t)n,
            "<table id=fileTable><thead><tr><th>Type</th><th>Delete</th><th>Name</th><th>Size</th></tr></thead><tbody>");
@@ -540,9 +518,9 @@ static void handleList(AsyncWebServerRequest *req) {
   if (totalPages < 1) totalPages = 1;
   snprintf(html + n, sizeof(html) - (size_t)n,
            "</tbody></table><div class=crumbs>Page %d of %d</div>"
-           "<form method='POST' action='/upload?dest=%s' enctype='multipart/form-data' id=uploadForm>"
+           "<form method='POST' action='/upload' enctype='multipart/form-data' id=uploadForm>"
            "<div class=drop id=dropUpload style='margin-top:12px'>Drop a file to upload into <b>%s</b><br>"
-           "<input type='file' name='file' id=fileInput> <button type='submit'>Upload here</button></div></form>"
+           "<input type='hidden' name='dest' value='%s'><input type='file' name='file' id=fileInput> <button type='submit'>Upload here</button></div></form>"
            "<p style='color:var(--muted);font-size:13px'>Ctrl-click drag & drop uses the same /upload handler (fileName → dest + base)</p>"
            "</main><div id=toast class=toast></div><script>"
            "const q=document.getElementById('q');q.addEventListener('input',()=>{const v=q.value.toLowerCase();"
@@ -551,114 +529,116 @@ static void handleList(AsyncWebServerRequest *req) {
            "drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('drag')});"
            "drop.addEventListener('dragleave',()=>drop.classList.remove('drag'));"
            "drop.addEventListener('drop',async e=>{e.preventDefault();drop.classList.remove('drag');"
-           "const f=e.dataTransfer.files[0];if(!f)return;const fd=new FormData();fd.append('file',f);"
-           "const r=await fetch('/upload?dest=%s',{method:'POST',body:fd});const t=await r.text();alert(t);});"
+           "const f=e.dataTransfer.files[0];if(!f)return;const fd=new FormData();fd.append('file',f);fd.append('dest','%s');"
+           "const r=await fetch('/upload',{method:'POST',body:fd});const t=await r.text();alert(t);});"
            "</script></body></html>",
            page, totalPages, dir, dir, dir);
-  req->send(200, "text/html", String(html));
+  g_server.send(200, "text/html", html);
 }
 
 // POST /deleteFile file=/… — one op, then redirect to the parent listing.
-static void handleDelete(AsyncWebServerRequest *req) {
-  if (req->method() != HTTP_POST) {
-    req->send(405, "text/plain", "Method Not Allowed");
+static void handleDelete() {
+  if (g_server.method() != HTTP_POST) {
+    g_server.send(405, "text/plain", "Method Not Allowed");
     return;
   }
   static char path[MAX_PATH];
-  copyArg(req, "file", path, sizeof(path));
+  copyArg("file", path, sizeof(path));
   if (path[0] == '\0') {
-    req->send(400, "text/plain", "Missing file argument");
+    g_server.send(400, "text/plain", "Missing file argument");
     return;
   }
-  bool ok = g_bridge.remove(path);
+  bool ok = g_module.remove(path);
   if (ok) {
     static char parent[MAX_PATH];
     dirOf(path, parent, sizeof(parent));
     static char loc[300];
     snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", parent);
-    redirect303(req, loc);
+    g_server.sendHeader("Location", loc, true);
+    g_server.send(303, "text/plain", "");
   } else {
-    req->send(500, "text/plain", "Failed to delete file");
+    g_server.send(500, "text/plain", "Failed to delete file");
   }
 }
 
 // --- Actions: mkdir / rmdir / append (all forms POST here) ---
 
-// POST /action/mkdir dir=/NEWDIR — bridge.mkdir(), then list the new dir.
-static void handleMkdir(AsyncWebServerRequest *req) {
+// POST /action/mkdir dir=/NEWDIR — module.mkdir(), then list the new dir.
+static void handleMkdir() {
   static char dir[MAX_PATH];
-  copyArg(req, "dir", dir, sizeof(dir));
+  copyArg("dir", dir, sizeof(dir));
   if (dir[0] == '\0') {
-    req->send(400, "text/plain", "Missing dir argument");
+    g_server.send(400, "text/plain", "Missing dir argument");
     return;
   }
-  if (g_bridge.mkdir(dir)) {
+  if (g_module.mkdir(dir)) {
     static char loc[300];
     snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", dir);
-    redirect303(req, loc);
+    g_server.sendHeader("Location", loc, true);
+    g_server.send(303, "text/plain", "");
   } else {
-    req->send(500, "text/plain", "Failed to mkdir");
+    g_server.send(500, "text/plain", "Failed to mkdir");
   }
 }
 
 // POST /action/rmdir dir=/NEWDIR — empty dirs only (SdFat rule).
-static void handleRmdir(AsyncWebServerRequest *req) {
+static void handleRmdir() {
   static char dir[MAX_PATH];
-  copyArg(req, "dir", dir, sizeof(dir));
+  copyArg("dir", dir, sizeof(dir));
   if (dir[0] == '\0') {
-    req->send(400, "text/plain", "Missing dir argument");
+    g_server.send(400, "text/plain", "Missing dir argument");
     return;
   }
-  if (g_bridge.rmdir(dir)) {
+  if (g_module.rmdir(dir)) {
     static char parent[MAX_PATH];
     dirOf(dir, parent, sizeof(parent));
     static char loc[300];
     snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", parent);
-    redirect303(req, loc);
+    g_server.sendHeader("Location", loc, true);
+    g_server.send(303, "text/plain", "");
   } else {
-    req->send(500, "text/plain", "Failed to rmdir (empty?)");
+    g_server.send(500, "text/plain", "Failed to rmdir (empty?)");
   }
 }
 
 // POST /action/append file=/LOG.TXT&text=… — legacy append 0x04 (see handleUploadPiece).
-static void handleAppend(AsyncWebServerRequest *req) {
+static void handleAppend() {
   static char path[MAX_PATH];
-  copyArg(req, "file", path, sizeof(path));
+  copyArg("file", path, sizeof(path));
   static char text[256];
-  copyArg(req, "text", text, sizeof(text));
+  copyArg("text", text, sizeof(text));
   if (path[0] == '\0') {
-    req->send(400, "text/plain", "Missing file argument");
+    g_server.send(400, "text/plain", "Missing file argument");
     return;
   }
-  File *a = openFile(&g_bridge, path, "a");
+  File *a = openFile(&g_module, path, "a");
   if (!a) {
-    req->send(500, "text/plain", "append open failed");
+    g_server.send(500, "text/plain", "append open failed");
     return;
   }
   size_t want = boundedLen(text);
   size_t got = fileWrite(a, (const uint8_t *)text, want);
   bool ok = fileClose(a) && got == want;
-  req->send(ok ? 200 : 500, "text/plain", ok ? "appended" : "append failed");
+  g_server.send(ok ? 200 : 500, "text/plain", ok ? "appended" : "append failed");
 }
 
 // --- Upload (multipart streaming): two callbacks, one File, no buffering ---
-// ESPAsyncWebServer delivers the body as a sequence of upload callbacks
-// (index 0 opens, subsequent chunks write, final closes/acks). The open
-// File* must live across callbacks, exactly like the sync demo.
-static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
-                     uint8_t *data, size_t len, bool final) {
-  if (index == 0) {
+// ESP32 WebServer delivers the body as a sequence of UPLOAD_FILE_* chunks.
+// START opens the module file (openFile "w" truncates — the GUI's upload
+// never appends), WRITE streams bytes as they arrive (fileWrite flow-paces
+// them to the module in 64 B I2C blocks), END closes. HTTP state (302/200)
+// is replied only by handleUploadPost, which runs after all pieces pass.
+static void handleUploadPiece() {
+  HTTPUpload &up = g_server.upload();
+  if (up.status == UPLOAD_FILE_START) {
     char dest[MAX_PATH];
-    // dest rides as a query param (?dest=...) in the Async twin, because
-    // multipart fields after the file part are not parsed until the
-    // upload finishes. Backward-compat: fall back to the POST field.
-    if (req->hasParam("dest")) copyArg(req, "dest", dest, sizeof(dest));
+    if (g_server.hasArg("dest")) copyArg("dest", dest, sizeof(dest));
     else {
       dest[0] = '/';
       dest[1] = '\0';
     }
     char base[MAX_PATH];
-    baseOf(filename.c_str(), base, sizeof(base));
+    baseOf(up.filename.c_str(), base, sizeof(base));
     if (base[0] == '\0') {
       base[0] = 'u';
       base[1] = '.';
@@ -670,72 +650,76 @@ static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
     static char target[MAX_PATH];
     joinPath(dest, base, target, sizeof(target));
     Serial.printf("upload -> %s\n", target);
-    g_upload = openFile(&g_bridge, target, "w");
+    g_upload = openFile(&g_module, target, "w");
     g_upload_ok = (g_upload != nullptr);
     g_upload_bytes = 0;
-  }
-  if (len > 0) {
-    esp_task_wdt_reset();  // same task_wdt guard as serveFile
-    yield();
+  } else if (up.status == UPLOAD_FILE_WRITE) {
     if (g_upload && g_upload_ok) {
-      if (fileWrite(g_upload, data, len) != len) {
+      if (fileWrite(g_upload, up.buf, up.currentSize) != up.currentSize) {
         g_upload_ok = false;
       } else {
-        g_upload_bytes += len;
+        g_upload_bytes += up.currentSize;
       }
     }
-  }
-  if (final) {
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (g_upload) {
+      if (g_upload_ok) fileClose(g_upload);
+      g_upload = nullptr;
+    }
     Serial.printf("upload end %lu %s\n", (unsigned long)g_upload_bytes,
                   g_upload_ok ? "OK" : "FAIL");
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    // Client went away mid-upload (two-shell abort capture): discard the
+    // partial file, free the module, and let the next request proceed.
+    Serial.println("upload aborted: discarding partial file");
+    if (g_upload) {
+      fileClose(g_upload);
+      g_upload = nullptr;
+    }
+    g_upload_ok = false;
   }
 }
 
-// POST /upload finalizer (runs after onUpload finished anchoring).
-static void handleUploadPost(AsyncWebServerRequest *req) {
+// POST /upload finalizer (runs after handleUploadPiece finished anchoring).
+static void handleUploadPost() {
   char msg[32];
   snprintf(msg, sizeof(msg), "%s %lu", g_upload_ok ? "OK" : "FAIL",
            (unsigned long)g_upload_bytes);
-  if (g_upload) {
-    if (g_upload_ok) fileClose(g_upload);
-    g_upload = nullptr;
-  }
-  req->send(g_upload_ok ? 200 : 500, "text/plain", String(msg));
+  g_server.send(g_upload_ok ? 200 : 500, "text/plain", msg);
 }
 
 // GET /download?file=/… or any /… that names an existing file (see
 // handleNotFound). `?download=1` forces application/octet-stream.
-static void handleDownload(AsyncWebServerRequest *req) {
+static void handleDownload() {
   static char path[MAX_PATH];
-  if (req->hasParam("file")) copyArg(req, "file", path, sizeof(path));
-  else copyUri(req, path, sizeof(path));
+  if (g_server.hasArg("file")) copyArg("file", path, sizeof(path));
+  else copyUri(path, sizeof(path));
   if (path[0] == '\0') {
-    req->send(400, "text/plain", "Missing file argument");
+    g_server.send(400, "text/plain", "Missing file argument");
     return;
   }
-  bool dl = req->hasParam("download");
-  serveFile(req, path, dl);
+  bool dl = g_server.hasArg("download");
+  serveFile(path, dl);
 }
 
-// Catch-all: serve a file if the URI names one, else a 404.
-static void handleNotFound(AsyncWebServerRequest *req) {
+// Catch-all: serve a file if the URI names one, else a 404 with the args.
+static void handleNotFound() {
   static char uri[MAX_PATH];
-  copyUri(req, uri, sizeof(uri));
-  if (g_bridge.exists(uri)) {
-    serveFile(req, uri, false);
+  copyUri(uri, sizeof(uri));
+  if (g_module.exists(uri)) {
+    serveFile(uri, false);
     return;
   }
   char row[512];
   snprintf(row, sizeof(row), "Not found: %s\nMethod: %s\nArgs: %d", uri,
-           req->method() == HTTP_GET ? "GET" : "POST",
-           (int)req->params());
-  req->send(404, "text/html", String(row));
+           g_server.method() == HTTP_GET ? "GET" : "POST", (int)g_server.args());
+  g_server.send(404, "text/html", row);
 }
 
-static void handleApiStatus(AsyncWebServerRequest *req) {
+static void handleApiStatus() {
   StatusFrame st;
-  if (!g_bridge.readStatus(st)) {
-    req->send(503, "application/json", "{\"error\":\"no-bridge\"}");
+  if (!g_module.readStatus(st)) {
+    g_server.send(503, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
   static char b[256];
@@ -745,24 +729,24 @@ static void handleApiStatus(AsyncWebServerRequest *req) {
            (unsigned)st.rev, (unsigned)st.state, (unsigned)st.opDone,
            (unsigned)st.error, (unsigned)st.rxFree, (unsigned)st.txAvail,
            (unsigned long)st.result);
-  req->send(200, "application/json", String(b));
+  g_server.send(200, "application/json", b);
 }
 
-static void handleApiVersion(AsyncWebServerRequest *req) {
+static void handleApiVersion() {
   char v[24];
-  if (g_bridge.version(v, sizeof(v)) == 0) {
-    req->send(500, "application/json", "{\"error\":\"no-bridge\"}");
+  if (g_module.version(v, sizeof(v)) == 0) {
+    g_server.send(500, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
   char b[64];
   snprintf(b, sizeof(b), "{\"version\":\"%s\"}", v);
-  req->send(200, "application/json", String(b));
+  g_server.send(200, "application/json", b);
 }
 
-static void handleApiInfo(AsyncWebServerRequest *req) {
+static void handleApiInfo() {
   CardInfo ci;
-  if (!g_bridge.cardInfo(&ci)) {
-    req->send(500, "application/json", "{\"error\":\"no-bridge\"}");
+  if (!g_module.cardInfo(&ci)) {
+    g_server.send(500, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
   // freeBytes = freeClusters * bytesPerCluster (= sectorCount*512/clusterCount).
@@ -778,45 +762,45 @@ static void handleApiInfo(AsyncWebServerRequest *req) {
            (unsigned long)ci.sectorCount, (unsigned long)ci.freeClusters,
            (unsigned long)ci.clusterCount, (unsigned long)ci.sckHz,
            (unsigned long long)freeBytes, (unsigned long long)totalBytes);
-  req->send(200, "application/json", String(b));
+  g_server.send(200, "application/json", b);
 }
 
-static void handleApiTemp(AsyncWebServerRequest *req) {
-  uint16_t k = g_bridge.temperatureK();
+static void handleApiTemp() {
+  uint16_t k = g_module.temperatureK();
   char b[64];
   snprintf(b, sizeof(b), "{\"kelvin\":%u,\"celsius\":%d}", (unsigned)k,
            (int)k - 273);
-  req->send(200, "application/json", String(b));
+  g_server.send(200, "application/json", b);
 }
 
-static void handleApiSize(AsyncWebServerRequest *req) {
+static void handleApiSize() {
   char path[MAX_PATH];
-  copyArg(req, "file", path, sizeof(path));
+  copyArg("file", path, sizeof(path));
   char b[320];
   snprintf(b, sizeof(b), "{\"file\":\"%s\",\"size\":%lu,\"exists\":%d}", path,
-           (unsigned long)g_bridge.fileSize(path),
-           g_bridge.exists(path) ? 1 : 0);
-  req->send(200, "application/json", String(b));
+           (unsigned long)g_module.fileSize(path),
+           g_module.exists(path) ? 1 : 0);
+  g_server.send(200, "application/json", b);
 }
 
-static void handleApiExists(AsyncWebServerRequest *req) {
+static void handleApiExists() {
   char path[MAX_PATH];
-  copyArg(req, "file", path, sizeof(path));
+  copyArg("file", path, sizeof(path));
   char b[320];
   snprintf(b, sizeof(b), "{\"file\":\"%s\",\"exists\":%d,\"isDirectory\":%d}", path,
-           g_bridge.exists(path) ? 1 : 0,
-           g_bridge.isDirectory(path) ? 1 : 0);
-  req->send(200, "application/json", String(b));
+           g_module.exists(path) ? 1 : 0,
+           g_module.isDirectory(path) ? 1 : 0);
+  g_server.send(200, "application/json", b);
 }
 
-static void handleApiList(AsyncWebServerRequest *req) {
+static void handleApiList() {
   char dir[MAX_PATH];
-  if (req->hasParam("DIR")) copyArg(req, "DIR", dir, sizeof(dir));
+  if (g_server.hasArg("DIR")) copyArg("DIR", dir, sizeof(dir));
   else {
     dir[0] = '/';
     dir[1] = '\0';
   }
-  uint8_t n = g_bridge.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t n = g_module.listDir(dir, g_entries, MAX_ENTRIES);
   static char out[2048];
   int m = snprintf(out, sizeof(out), "{\"dir\":\"%s\",\"count\":%u,\"entries\":[", dir, n);
   if (m < 0) m = 0;
@@ -830,19 +814,18 @@ static void handleApiList(AsyncWebServerRequest *req) {
     if ((size_t)m >= sizeof(out)) break;
   }
   snprintf(out + m, sizeof(out) - (size_t)m, "]}");
-  req->send(200, "application/json", String(out));
+  g_server.send(200, "application/json", out);
 }
 
 // ---------------------------------------------------------------------------
 // setup()/loop(): Wi-Fi join (the DHCP line on Serial is the IP source for
-// curl), one bridge probe (version), then routes. Async lives outside
-// loop(): handlers run in the AsyncTCP task; loop() just keeps the watchdog
-// fed so the I2C/status polling task never stars.
+// curl), one module probe (version), then routes. Everything else is behind
+// the handlers above; loop() is just handleClient().
 // ---------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
   delay(500);
-  Serial.println("--- WebSDBridgeAsync start (ESPAsyncWebServer) ---");
+  Serial.println("--- WebSDModule start ---");
   WiFi.mode(WIFI_STA);
   WiFi.begin(SSID_TEXT, PASS_TEXT);
   Serial.print("WiFi connecting ");
@@ -860,41 +843,45 @@ void setup() {
     Serial.println("\nWiFi failed");
   }
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!g_bridge.begin(BRIDGE_ADDR, 1000000)) {
-    Serial.println(F("Bridge begin FAILED @0x6E"));
+  if (!g_module.begin(MODULE_ADDR, 1000000)) {
+    Serial.println(F("module begin FAILED @0x6E"));
   } else {
     char v[24];
-    g_bridge.version(v, sizeof(v));
-    Serial.print("Bridge version: ");
+    g_module.version(v, sizeof(v));
+    Serial.print("module version: ");
     Serial.println(v);
   }
-  g_server.on("/", HTTP_GET, handleRoot);
-  g_server.on("/listSDCard", HTTP_GET, handleList);
-  g_server.on("/upload", HTTP_POST, handleUploadPost, onUpload);
+  g_server.on("/", handleRoot);
+  g_server.on("/listSDCard", handleList);
+  g_server.on("/upload", HTTP_POST, handleUploadPost, handleUploadPiece);
   g_server.on("/deleteFile", HTTP_POST, handleDelete);
   g_server.on("/action/mkdir", HTTP_POST, handleMkdir);
   g_server.on("/action/rmdir", HTTP_POST, handleRmdir);
   g_server.on("/action/append", HTTP_POST, handleAppend);
-  g_server.on("/download", HTTP_GET, handleDownload);
-  g_server.on("/api/status", HTTP_GET, handleApiStatus);
-  g_server.on("/api/version", HTTP_GET, handleApiVersion);
-  g_server.on("/api/info", HTTP_GET, handleApiInfo);
-  g_server.on("/api/temp", HTTP_GET, handleApiTemp);
-  g_server.on("/api/size", HTTP_GET, handleApiSize);
-  g_server.on("/api/exists", HTTP_GET, handleApiExists);
-  g_server.on("/api/list", HTTP_GET, handleApiList);
+  g_server.on("/download", handleDownload);
+  g_server.on("/api/status", handleApiStatus);
+  g_server.on("/api/version", handleApiVersion);
+  g_server.on("/api/info", handleApiInfo);
+  g_server.on("/api/temp", handleApiTemp);
+  g_server.on("/api/size", handleApiSize);
+  g_server.on("/api/exists", handleApiExists);
+  g_server.on("/api/list", handleApiList);
   g_server.onNotFound(handleNotFound);
   if (WiFi.status() == WL_CONNECTED) {
     g_server.begin();
-    Serial.print("Async HTTP server started @ http://");
+    Serial.print("HTTP server started @ http://");
     Serial.print(WiFi.localIP());
     Serial.println("/");
   } else {
-    Serial.println("Async HTTP server NOT started (no WiFi)");
+    Serial.println("HTTP server NOT started (no WiFi)");
   }
 }
 
 void loop() {
-  // AsyncTCP owns its task; nothing to pump here.
-  delay(10);
+  g_server.handleClient();
 }
+
+
+
+
+

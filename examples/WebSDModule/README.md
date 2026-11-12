@@ -1,20 +1,21 @@
-# WebSDBridge (ESP32 functional demo)
+# WebSDModule (ESP32 functional demo)
 
 ESP32 Wi-Fi WebServer streaming I2C SD-card files (adapted from the legacy
 ESP8266 demo, `Legacy_Code/ESP8266_i2c-sdcard_webserver`, but on the v18.7.6
-bridge + this library — not the legacy sync protocol).
+module + this library — not the legacy sync protocol).
 
 ## Run
 
 ```cpp
-// Edit SSID/PASS at the top of WebSDBridge.ino (demo defaults on the bench
+// Edit SSID/PASS at the top of WebSDModule.ino (demo defaults on the bench
 // network), then open Serial @115200 and read the DHCP IP line (e.g.
 //   HTTP server started @ http://192.168.x.x/
 ```
 
-Wiring: ESP32 `GPIO21=SDA`, `GPIO22=SCL` → bridge `PA2/PA3`, common GND,
-2.4k–4.7k pull-ups, bridge `0x6E`, **no external shifter** (bridge PCB carries
-5 V/3.3 V handling). Library `bridge.begin(0x6E, 400000)`.
+Wiring: ESP32 `GPIO21=SDA`, `GPIO22=SCL` → module `PA2/PA3`, common GND,
+power the module from **5V *or* 3.3V (one only, never both)**, module `0x6E`,
+**no external pull-ups or shifter** (no pull-ups fitted — use ESP32 internal;
+module PCB carries NVT2002 5 V/3.3 V handling). Library `module.begin(0x6E, 400000)`.
 
 ## Bench results (ESP32 @ 400 kHz, DHCP 10.9.50.188)
 
@@ -45,3 +46,7 @@ curl -s -X POST -d "file=/test.txt" http://$IP/deleteFile -L
 ```
 
 Download speed is I2C-bound (≈17 KB/s @ 400 kHz); 64 KB settles in ~4 s.
+
+
+
+

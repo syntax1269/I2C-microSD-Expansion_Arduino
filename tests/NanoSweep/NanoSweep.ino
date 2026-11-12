@@ -3,12 +3,12 @@
 // written once, read back and verified chunk-by-chunk against the same
 // pattern. Writes/reads are single-pass streams; a 512 B fill never proves
 // wrong content back the way a blind write would. AVR caps apply:
-// CHUNK 16 B, reads 32 B per CMD_READ (I2C_SDBridge_Config.h __AVR__ arm),
+// CHUNK 16 B, reads 32 B per CMD_READ (I2C_microSD_Expansion_Config.h __AVR__ arm),
 // so 512 KB takes ~54 s per direction at 400 kHz.
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CSDBridge bridge;
+I2CmicroSD module;
 static uint8_t chunk[64];
 static uint8_t buf[128];
 
@@ -18,8 +18,8 @@ static uint32_t crcUpd(uint32_t c, const uint8_t *d, size_t n) {
 }
 
 static bool sweepOne(uint32_t bytes, uint32_t hz) {
-  if (!bridge.begin(0x6E, hz)) return false;
-  File *w = openFile(&bridge, "NANO_SWEEP.BIN", "w");
+  if (!module.begin(0x6E, hz)) return false;
+  File *w = openFile(&module, "NANO_SWEEP.BIN", "w");
   if (!w) return false;
   uint32_t t0 = millis();
   uint32_t sent = 0;
@@ -31,7 +31,7 @@ static bool sweepOne(uint32_t bytes, uint32_t hz) {
   }
   uint32_t wms = millis() - t0;
   if (!fileClose(w)) return false;
-  File *r = openFile(&bridge, "NANO_SWEEP.BIN", "r");
+  File *r = openFile(&module, "NANO_SWEEP.BIN", "r");
   if (!r) return false;
   uint32_t t1 = millis();
   uint32_t got = 0, mism = 0;
@@ -58,7 +58,7 @@ static bool sweepOne(uint32_t bytes, uint32_t hz) {
     (unsigned long)got, (unsigned long)mism, (unsigned long)hash,
     (got == bytes && mism == 0) ? "PASS" : "FAIL");
   Serial.println(line);
-  bridge.remove("NANO_SWEEP.BIN");
+  module.remove("NANO_SWEEP.BIN");
   return got == bytes && mism == 0;
 }
 
@@ -67,7 +67,7 @@ void setup() {
   delay(300);
   Wire.begin();
   Serial.println("=== Nano sweep ===");
-  if (!bridge.begin(0x6E, 400000)) { Serial.println("begin FAILED"); return; }
+  if (!module.begin(0x6E, 400000)) { Serial.println("begin FAILED"); return; }
   delay(8000);
   // 400 kHz (Fm stable) + 100 kHz (Sm stable) sweep: 128/256/512 KB
   sweepOne(131072, 400000);
@@ -84,3 +84,7 @@ void loop() {
   if (millis() - last > 5000) { last = millis(); Serial.println("heartbeat Nano"); }
   delay(100);
 }
+
+
+
+

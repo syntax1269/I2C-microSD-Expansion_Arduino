@@ -1,14 +1,14 @@
 // AbruptRecovery.ino — M3 example: 2× 7 s silence, 2048 B prefix intact (aabrupt PASS).
-// The bridge idle-flushes+closes after 5 s bus silence and advances opDone.
+// The module idle-flushes+closes after 5 s bus silence and advances opDone.
 // The library's gap-gated barrier (CLOSE_FLUSH) on the next open re-syncs, so a
 // fresh round-trip succeeds and the aborted prefix is byte-perfect.
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CSDBridge bridge;
+I2CmicroSD module;
 
 static bool smallRoundtrip(const char *path, uint32_t kLen) {
-  File *w = openFile(&bridge, path, "w");
+  File *w = openFile(&module, path, "w");
   if (!w) return false;
   uint8_t chunk[64];
   uint32_t sent = 0;
@@ -21,7 +21,7 @@ static bool smallRoundtrip(const char *path, uint32_t kLen) {
   }
   if (!fileClose(w)) ok = false;
   if (!ok) return false;
-  File *r = openFile(&bridge, path, "r");
+  File *r = openFile(&module, path, "r");
   if (!r) return false;
   uint8_t buf[128];
   uint32_t got = 0;
@@ -41,7 +41,7 @@ static bool smallRoundtrip(const char *path, uint32_t kLen) {
 void setup() {
   Serial.begin(115200);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!bridge.begin(0x6E, 400000)) {
+  if (!module.begin(0x6E, 400000)) {
     Serial.println(F("AbruptRecovery: begin FAILED"));
     return;
   }
@@ -53,9 +53,9 @@ void setup() {
   snprintf(exPath, sizeof(exPath), "AbruptEx_%lu.BIN", (unsigned long)((millis() / 1000) % 10000));
   char ex2Path[32];
   snprintf(ex2Path, sizeof(ex2Path), "AbruptEx2_%lu.BIN", (unsigned long)((millis() / 1000) % 10000));
-  (void)bridge.close();
+  (void)module.close();
   delay(100);
-  File *w = openFile(&bridge, exPath, "w");
+  File *w = openFile(&module, exPath, "w");
   if (!w) {
     Serial.println(F("open \"w\" FAILED"));
     return;
@@ -68,12 +68,12 @@ void setup() {
   // Commit every pushed byte before disappearing (otherwise the idle-flush
   // has nothing to hold). Then go totally silent.
   fileSync(w);
-  Serial.println(F("--- silent 7s (not even STATUS) — bridge idle-flushes ---"));
+  Serial.println(F("--- silent 7s (not even STATUS) — module idle-flushes ---"));
   delay(7000);
   Serial.println(F("--- awake; barrier is automatic on next open ---"));
 
   // Phase 2: aborted prefix is intact (FILE_SIZE = 1024).
-  uint32_t sz = bridge.fileSize(exPath);
+  uint32_t sz = module.fileSize(exPath);
   char b[64];
   snprintf(b, sizeof(b), "FILE_SIZE=%lu (expect 1024)", (unsigned long)sz);
   Serial.println(b);
@@ -87,3 +87,7 @@ void setup() {
 }
 
 void loop() {}
+
+
+
+

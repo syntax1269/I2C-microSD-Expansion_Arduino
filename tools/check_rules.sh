@@ -26,3 +26,4 @@ if [ "$FAIL" -ne 0 ]; then
   exit 1
 fi
 echo "check_rules: PASS (no heap/String/STL/iostream/exceptions/virtual in src/ + examples/)"
+

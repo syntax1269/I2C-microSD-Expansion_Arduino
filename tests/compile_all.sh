@@ -46,3 +46,4 @@ done
 
 echo "compile_all: M4 gate GREEN (Tinyi2cStorage compiles on all 512 B SKUs; "
 echo "25 exceeds 2K flash — excluded with 2313/2312; 45 is marginal at 99.6%)"
+

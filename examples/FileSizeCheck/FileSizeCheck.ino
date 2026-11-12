@@ -1,14 +1,14 @@
 // FileSizeCheck.ino — M3 example: FILE_SIZE latch + sized read (no blind reads).
 // Mirrors the alegtest pattern: write P1, append P2, query size, read exactly that many bytes.
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CSDBridge bridge;
+I2CmicroSD module;
 
 void setup() {
   Serial.begin(115200);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!bridge.begin(0x6E, 400000)) {
+  if (!module.begin(0x6E, 400000)) {
     Serial.println(F("FileSizeCheck: begin FAILED"));
     return;
   }
@@ -17,7 +17,7 @@ void setup() {
   const uint8_t p1[] = {'H','E','L','L','O','-','1','2','3','4'};
   const uint8_t p2[] = {'+','A','P','P','E','N','D'};
 
-  File *w = openFile(&bridge, path, "w");
+  File *w = openFile(&module, path, "w");
   if (!w) {
     Serial.println(F("open \"w\" FAILED"));
     return;
@@ -25,7 +25,7 @@ void setup() {
   fileWrite(w, p1, sizeof(p1));
   fileClose(w);
 
-  File *a = openFile(&bridge, path, "a");
+  File *a = openFile(&module, path, "a");
   if (!a) {
     Serial.println(F("open \"a\" FAILED"));
     return;
@@ -33,7 +33,7 @@ void setup() {
   fileWrite(a, p2, sizeof(p2));
   fileClose(a);
 
-  uint32_t sz = bridge.fileSize(path);
+  uint32_t sz = module.fileSize(path);
   char b[64];
   snprintf(b, sizeof(b), "FILE_SIZE=%lu (expect %lu)",
            (unsigned long)sz, (unsigned long)(sizeof(p1) + sizeof(p2)));
@@ -43,7 +43,7 @@ void setup() {
     return;
   }
 
-  File *r = openFile(&bridge, path, "r");
+  File *r = openFile(&module, path, "r");
   if (!r) {
     Serial.println(F("open \"r\" FAILED"));
     return;
@@ -60,3 +60,7 @@ void setup() {
 }
 
 void loop() {}
+
+
+
+

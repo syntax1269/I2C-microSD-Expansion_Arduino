@@ -1,4 +1,4 @@
-// SweepEsp8266.ino — ESP8266 I2C host sweep for the ATtiny3224 Bridge (v18.7.6+).
+// SweepEsp8266.ino — ESP8266 I2C host sweep for the I²C microSD Expansion module.
 // Uses the zero-heap host library (same as ESP32 tiers). For each I2C clock
 // (100 kHz Sm, 400 kHz Fm, 1 MHz Fm+) x size (256/2048/10240/262144) it runs a
 // streamed write+read round-trip: pattern b[i]=(i*7+3)&0xFF, verified on the
@@ -9,10 +9,10 @@
 // storage adaptor: SDA GPIO0 / SCL GPIO2 — set explicitly in setup() below.
 // Other ESP8266 dev boards (D1/D2 mini, ESP-12E, ...) use their own
 // Wire defaults or set Wire.begin(sda,scl) in the sketch.
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CSDBridge bridge;
+I2CmicroSD module;
 static uint32_t gCrcTable[256];
 static bool gCrcReady = false;
 static void crcInit() {
@@ -38,14 +38,14 @@ static void lcheck(bool ok, const char *what) {
 
 // One streamed write+read round-trip at kLen/hz. Returns true on full match.
 static bool sweepOne(uint32_t kLen, uint32_t hz) {
-  if (!bridge.begin(0x6E, hz)) {
+  if (!module.begin(0x6E, hz)) {
     Serial.print("begin FAILED clock="); Serial.println((unsigned long)hz);
     return false;
   }
   char fname[12];
   snprintf(fname, sizeof(fname), "V%u.BIN", (unsigned)((millis() / 1000) % 10000));
   uint32_t t0 = millis();
-  File *w = openFile(&bridge, fname, "w");
+  File *w = openFile(&module, fname, "w");
   if (!w) return false;
   uint8_t chunk[64];
   uint32_t sent = 0;
@@ -60,7 +60,7 @@ static bool sweepOne(uint32_t kLen, uint32_t hz) {
   if (!wok) return false;
 
   t0 = millis();
-  File *r = openFile(&bridge, fname, "r");
+  File *r = openFile(&module, fname, "r");
   if (!r) return false;
   uint32_t got = 0, mism = 0;
   uint32_t c = 0xFFFFFFFFUL;
@@ -89,38 +89,38 @@ static bool sweepOne(uint32_t kLen, uint32_t hz) {
            (unsigned long)writeMs, (unsigned long)readMs, wkb, rkb,
            (unsigned long)got, (unsigned long)mism, (unsigned long)hash);
   Serial.println(line);
-  if (got == kLen) bridge.remove(fname);
+  if (got == kLen) module.remove(fname);
   return pass;
 }
 
 // Legacy battery (derived from tests/LegacyOps 17 checks, parameterized clock).
 static int legacyBattery(uint32_t hz) {
-  if (!bridge.begin(0x6E, hz)) return 0;
+  if (!module.begin(0x6E, hz)) return 0;
   gLegacyFails = 0;
   uint32_t id = (millis() / 1000) % 10000;
   char dirC[32]; snprintf(dirC, sizeof(dirC), "LD_%lu", (unsigned long)id);
   char fileC[48]; snprintf(fileC, sizeof(fileC), "LF_%lu.BIN", (unsigned long)id);
   char filePath[80]; snprintf(filePath, sizeof(filePath), "%s/%s", dirC, fileC);
   char missing[96]; snprintf(missing, sizeof(missing), "%s/NoSuch.BIN", dirC);
-  bool okMk = bridge.mkdir(dirC);
-  lcheck(okMk || bridge.isDirectory(dirC), "MAKE_DIR");
-  if (bridge.exists(filePath)) bridge.remove(filePath);
-  lcheck(bridge.isDirectory(dirC), "IS_DIRECTORY(dir)==1");
+  bool okMk = module.mkdir(dirC);
+  lcheck(okMk || module.isDirectory(dirC), "MAKE_DIR");
+  if (module.exists(filePath)) module.remove(filePath);
+  lcheck(module.isDirectory(dirC), "IS_DIRECTORY(dir)==1");
   static DirEntry ent[4];
-  uint8_t n0 = bridge.listDir(dirC, ent, 4);
-  lcheck(n0 == 0 && bridge.lastError() == BRIDGE_OK, "LIST_DIR(empty)==0");
+  uint8_t n0 = module.listDir(dirC, ent, 4);
+  lcheck(n0 == 0 && module.lastError() == MODULE_OK, "LIST_DIR(empty)==0");
   const uint8_t p1[] = {'H','E','L','L','O','-','L','E','G','A','C','Y','-','1','2','3','4'};
-  { File *f = openFile(&bridge, filePath, "w"); bool ok = f && fileWrite(f, p1, sizeof(p1)) == sizeof(p1) && fileClose(f); lcheck(ok, "WRITE_FILE"); }
-  lcheck(bridge.exists(filePath), "FILE_EXISTS(file)==1");
-  lcheck(!bridge.exists(missing), "FILE_EXISTS(missing)==0");
-  lcheck(bridge.fileSize(filePath) == sizeof(p1), "FILE_SIZE==sizeof(P1)");
-  lcheck(!bridge.isDirectory(filePath), "IS_DIRECTORY(file)==0");
+  { File *f = openFile(&module, filePath, "w"); bool ok = f && fileWrite(f, p1, sizeof(p1)) == sizeof(p1) && fileClose(f); lcheck(ok, "WRITE_FILE"); }
+  lcheck(module.exists(filePath), "FILE_EXISTS(file)==1");
+  lcheck(!module.exists(missing), "FILE_EXISTS(missing)==0");
+  lcheck(module.fileSize(filePath) == sizeof(p1), "FILE_SIZE==sizeof(P1)");
+  lcheck(!module.isDirectory(filePath), "IS_DIRECTORY(file)==0");
   const uint8_t p2[] = {'+','A','P','P','E','N','D','-','A','B','C','D'};
-  { File *f = openFile(&bridge, filePath, "a"); bool ok = f && fileWrite(f, p2, sizeof(p2)) == sizeof(p2) && fileClose(f); lcheck(ok, "APPEND_FILE"); }
-  lcheck(bridge.fileSize(filePath) == sizeof(p1) + sizeof(p2), "FILE_SIZE after append");
-  lcheck(bridge.fileSize(filePath) == sizeof(p1) + sizeof(p2), "FILE_SIZE before read");
+  { File *f = openFile(&module, filePath, "a"); bool ok = f && fileWrite(f, p2, sizeof(p2)) == sizeof(p2) && fileClose(f); lcheck(ok, "APPEND_FILE"); }
+  lcheck(module.fileSize(filePath) == sizeof(p1) + sizeof(p2), "FILE_SIZE after append");
+  lcheck(module.fileSize(filePath) == sizeof(p1) + sizeof(p2), "FILE_SIZE before read");
   {
-    File *f = openFile(&bridge, filePath, "r"); bool ok = (f != nullptr);
+    File *f = openFile(&module, filePath, "r"); bool ok = (f != nullptr);
     lcheck(ok, "READ_FILE open");
     if (f) {
       uint8_t recv[64]; size_t got = fileRead(f, recv, sizeof(p1) + sizeof(p2));
@@ -130,11 +130,11 @@ static int legacyBattery(uint32_t hz) {
       lcheck(v, "READ_FILE content P1+P2"); fileClose(f);
     } else lcheck(false, "READ_FILE content P1+P2");
   }
-  bridge.setClockTime(26, 11, 8, 12, 0, 0);
-  lcheck(bridge.lastError() == BRIDGE_OK, "CLOCK_SET ACK");
-  lcheck(bridge.remove(filePath), "REMOVE_FILE");
-  lcheck(!bridge.exists(filePath), "FILE_EXISTS after remove==0");
-  lcheck(bridge.rmdir(dirC), "REMOVE_DIR (empty)");
+  module.setClockTime(26, 11, 8, 12, 0, 0);
+  lcheck(module.lastError() == MODULE_OK, "CLOCK_SET ACK");
+  lcheck(module.remove(filePath), "REMOVE_FILE");
+  lcheck(!module.exists(filePath), "FILE_EXISTS after remove==0");
+  lcheck(module.rmdir(dirC), "REMOVE_DIR (empty)");
   char line[64];
   snprintf(line, sizeof(line), "=== LEGACY %s %d/17 clockHz=%lu ===", gLegacyFails == 0 ? "PASS" : "FAIL", 17 - gLegacyFails, (unsigned long)hz);
   Serial.println(line);
@@ -148,19 +148,19 @@ void setup() {
   // Pin ownership: the sketch sets Wire pins; the library must not hardcode
   // a dev board. ESP-01S adaptor = SDA GPIO0 / SCL GPIO2. Other boards use
   // their core defaults (D1/D2 mini GPIO4/5, ESP-12E, ...) or their own
-  // Wire.begin(sda,scl) here before bridge.begin().
+  // Wire.begin(sda,scl) here before module.begin().
   Wire.begin(0, 2);
   Serial.print("CPU freq MHz="); Serial.println(ESP.getCpuFreqMHz());
 #if defined(F_CPU)
   Serial.print("F_CPU="); Serial.println(F_CPU);
 #endif
-  if (!bridge.begin(0x6E, 100000)) {
-    Serial.println("begin FAILED @100k — bridge absent?");
+  if (!module.begin(0x6E, 100000)) {
+    Serial.println("begin FAILED @100k — module absent?");
   } else {
-    char v[24]; bridge.version(v, sizeof(v));
-    Serial.print("bridge version: "); Serial.println(v);
+    char v[24]; module.version(v, sizeof(v));
+    Serial.print("module version: "); Serial.println(v);
     CardInfo ci;
-    if (bridge.cardInfo(&ci)) {
+    if (module.cardInfo(&ci)) {
       char b[96];
       snprintf(b, sizeof(b), "cardInfo mounted=%u fat=%u card=%u sectors=%lu freeCl=%lu sck=%lu", (unsigned)ci.mounted, (unsigned)ci.fatType, (unsigned)ci.cardType, (unsigned long)ci.sectorCount, (unsigned long)ci.freeClusters, (unsigned long)ci.sckHz);
       Serial.println(b);
@@ -180,3 +180,7 @@ void setup() {
 }
 
 void loop() {}
+
+
+
+

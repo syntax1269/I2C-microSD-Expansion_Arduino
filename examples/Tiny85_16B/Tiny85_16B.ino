@@ -1,28 +1,28 @@
 // Tiny85_16B.ino — M4 curtailed USI build (Tinyi2cStorage).
 // 8.3 names only, one '/' max, 16 B cast-in-place chunks, static buffers.
 // Flow: create -> write 4x16 B (64 B) -> close -> size -> read -> verify -> remove.
-// Wire 85 to the bridge: PB0=SDA, PB2=SCL @ 100 kHz (fallback 50/25/10 kHz Sm).
+// Wire 85 to the module: PB0=SDA, PB2=SCL @ 100 kHz (fallback 50/25/10 kHz Sm).
 // Define -DTinyi2cStorage (see platformio.ini tiny envs / docs).
 #if !defined(Tinyi2cStorage)
 #error "Tiny85_16B needs #define Tinyi2cStorage before #include"
 #endif
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 
-static I2CSDBridge bridge;
+static I2CmicroSD module;
 static uint8_t tx32[16];
 static uint8_t rx32[16];
 
 void setup() {
   // No Serial on PB2 (SCL). Debug via PB1/PB3 LEDs in the final bring-up.
   pinMode(1, OUTPUT);
-  if (!bridge.begin(0x6E, 100000)) {
+  if (!module.begin(0x6E, 100000)) {
     digitalWrite(1, HIGH);  // solid = begin failed
     return;
   }
   digitalWrite(1, LOW);  // off = began
 
   // create + write 4x16 B (64 B total), pattern b[i] = 0x40+i
-  File *w = openFile(&bridge, "T.BIN", "w");
+  File *w = openFile(&module, "T.BIN", "w");
   if (!w) {
     digitalWrite(1, HIGH);
     return;
@@ -42,14 +42,14 @@ void setup() {
   }
 
   // size must be 64
-  uint32_t sz = bridge.fileSize("T.BIN");
+  uint32_t sz = module.fileSize("T.BIN");
   if (sz != 64) {
     digitalWrite(1, HIGH);
     while (1) {}
   }
 
   // read back + verify byte-perfect
-  File *r = openFile(&bridge, "T.BIN", "r");
+  File *r = openFile(&module, "T.BIN", "r");
   if (!r) {
     digitalWrite(1, HIGH);
     return;
@@ -64,7 +64,7 @@ void setup() {
     }
   }
   ok = ok && fileClose(r);
-  ok = ok && bridge.remove("T.BIN");
+  ok = ok && module.remove("T.BIN");
   if (!ok) {
     digitalWrite(1, HIGH);
     return;
@@ -79,3 +79,7 @@ void setup() {
 }
 
 void loop() {}
+
+
+
+

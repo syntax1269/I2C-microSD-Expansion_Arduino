@@ -1,50 +1,260 @@
-# ATtiny3224 I2C SD Bridge — Host Library
+# I²C microSD Expansion — Arduino Host Library
 
-Host-side Arduino library (`Wire` master) for the **ATtiny3224 I2C SD Card Bridge**.
+**SD-card storage for any Arduino board over just 2 wires (I²C).**
 
-**Requires bridge firmware >= 18.7.6 (protocol rev 2).**
+The I²C microSD Expansion module gives your microcontroller full FAT file
+storage on a micro-SD card — create, append, list, and stream files — without
+running a FAT stack, SPI driver, or level shifter on your host. The module
+owns the card; your sketch speaks plain I²C.
 
-> Phase 3 — M0 scaffold. Empty library builds clean on both toolchains; protocol core lands in M1.
+## 1. What it does
 
-## Tinyi2cStorage (Tier 3 — compile-verified, hardware pending)
+| You want… | Without the module | With the module |
+|---|---|---|
+| Write a file | SdFat + SPI + 4+ pins + shifter | `open("log.csv", "a") → write() → close()` |
+| Read a file | Same, plus RAM for buffers | `open("data.bin", "r") → read()` |
+| List a directory | FAT directory parsing | `listDir("/")` returns entries |
+| Check card info | Mount volume, read CSD | `cardInfo()` returns capacity + FAT type |
+| Long filenames | LFN support adds code size | Works out of the box (259 char paths) |
 
-`#define Tinyi2cStorage` + **TinyWireM v1.1.4** master (USI, ≤100 kHz, Sm fallback 50/25/10 kHz): 8.3 only, one `/` max, 16 B cast-in-place chunks, curtailed surface (culled: `isDirectory`/`listDir`/`format`/`reboot`/`cardInfo`/`temperatureK`/`adcPA5`/`setClockTime`/`version`). ATtiny85 (PB0=SDA/PB2=SCL) is first hardware SKU; 84 compile-verified, 45 marginal, 25/2313/2312 excluded. Measured with-vs-without per SKU in `CHANGELOG.md` (85: 121 B RAM / 4,080 B flash, +75 B over baseline). Tier 3 is **compile-verified** — the "supported" claim needs **ATtiny85 @ ≤100 kHz hardware PASS** of `examples/Tiny85_16B` (see `examples/Tiny85_16B/README.md`).
+One file is open at a time (by design). `close()` waits until the data is
+actually committed to the card — no surprises on power-off.
 
-## Quickstart
+## 2. Quick start
 
 ```cpp
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
+#include <Wire.h>
+
+I2CmicroSD module;
 
 void setup() {
   Serial.begin(115200);
-  // M1+ API. M0 is headers only.
+  Wire.begin();        // sketch owns the bus pins
+  if (!module.begin(0x6E, 400000)) {
+    Serial.println(F("module not found"));
+    return;
+  }
+
+  // Write a file
+  File *w = openFile(&module, "HELLO.TXT", "w");
+  if (w) {
+    fileWrite(w, (const uint8_t *)"HELLO-WORLD", 11);
+    fileClose(w);
+  }
+
+  // Read it back
+  File *r = openFile(&module, "HELLO.TXT", "r");
+  if (r) {
+    uint8_t buf[32] = {0};
+    size_t n = fileRead(r, buf, sizeof(buf));
+    Serial.print(F("read "));
+    Serial.println((unsigned)n);
+    Serial.println((const char *)buf);
+    fileClose(r);
+  }
 }
+
 void loop() {}
 ```
 
-## Wiring
+The module answers at I²C address `0x6E` by default. Use `begin(addr, speed)`
+to set a different address or clock (100 kHz / 400 kHz / 1 MHz).
 
-- Bridge on `0x6E` (default), `3.3 V` rail to the SD side, host↔bridge direct (the bridge PCB carries its own 5 V/3.3 V level handling — **no external shifter**).
-- Pull-ups `2.4k–4.7k` to the host supply, `SCL`/`SDA` per board.
-- Speeds: `Sm 100 kHz` / `Fm 400 kHz` / `Fm+ 1 MHz` (USI `Tinyi2cStorage` capped at `≤100 kHz`; can fall back to `50/25/10 kHz Sm` per NXP UM10204).
+## 3. Install
 
-## API (target, M1–M4)
+**Library Manager:** Arduino IDE → Library Manager → search
+`I2C_microSD_Expansion` → Install.
 
-File-style on a command layer: `begin(addr, sclHz)`, `openFile` (`"r"|"w"|"a"` — append → legacy `0x04`), `fileWrite`/`fileRead` (flow-paced `64 B` normal / `16 B` tiny), `close`/`sync`, `fileSize`/`exists`/`isDirectory`/`listDir` (enumerate via bridge v18.7.6 `0x08` stream), `mkdir`/`rmdir`/`remove`, `version`, `temperatureK`, `adcPA5`, `cardInfo`, `setClockTime`, `reboot`, `format` (explicit only; guards live in sketch/UI).
+**From this repo:** copy the `I2C_microSD_Expansion_Lib/` folder into
+`Documents/Arduino/libraries/` (keep the folder name), then restart the IDE.
 
-See `PHASE3.md` / `PHASE3_PLAN.md` in the firmware repo for the full spec, and `docs/toolchain.md` for the pinned toolchain.
+PlatformIO: add the library to `lib_deps` or drop it in `lib/`.
 
-## Toolchain
+## 4. Wiring
 
-- PlatformIO **6.2.0** and arduino-cli **1.5.1** — every board builds with **both** (see `docs/toolchain.md`).
-- Tiny only: **TinyWireM v1.1.4** (`adafruit/TinyWireM`) behind `#ifdef Tinyi2cStorage`.
+Connect your host to the module with just 4 wires:
 
-## License
+| Host | module |
+|---|---|
+| SDA | SDA |
+| SCL | SCL |
+| GND | GND |
+| 3.3 V or 5 V | Power (one only, never both) |
 
-MIT (`LICENSE`).
+- **No external level shifter** — the module handles 3.3 V / 5 V logic.
+- **No external pull-ups** — use your host/MCU internal pull-ups.
+- **Power: 5 V *or* 3.3 V, pick one** — never tie both to the same bus.
 
-## Tests / CI
+## 5. API reference
 
-- `tools/check_rules.sh` — zero-heap grep gate (no `malloc/new/String/virtual/...`).
-- `tests/compile_all.sh` — dual-toolchain compile matrix.
-- GitHub Actions: `.github/workflows/compile.yml`.
+### `begin(address, clockHz)`
+
+Probe the module on the I²C bus. Returns `true` when the module responds.
+
+```cpp
+if (!module.begin(0x6E, 400000)) { /* handle error */ }
+```
+
+### `openWrite(path)` / `openRead(path)` / `openAppend(path)`
+
+Open a file for write (create/truncate), read, or append. Returns `true` on
+success. Only one file may be open at a time.
+
+```cpp
+module.openWrite("data.log");
+module.openRead("config.txt");
+module.openAppend("log.csv");   // each write() is atomic
+```
+
+### `write(buf, len)` / `read(buf, len)`
+
+Read or write bytes to the open file. Writes are flow-paced automatically.
+Returns the number of bytes transferred.
+
+```cpp
+uint8_t payload[] = {1, 2, 3, 4, 5};
+module.write(payload, sizeof(payload));
+
+uint8_t buf[64];
+size_t got = module.read(buf, sizeof(buf));
+```
+
+### `sync()` / `close()`
+
+`sync()` waits until all written bytes are committed to the card.
+`close()` closes the file (and syncs if writing).
+
+```cpp
+module.sync();
+module.close();
+```
+
+### `exists(path)` / `fileSize(path)` / `isDirectory(path)`
+
+Query the card without opening a file.
+
+```cpp
+if (module.exists("data.bin")) {
+  uint32_t sz = module.fileSize("data.bin");
+  if (!module.isDirectory("data.bin")) { /* it's a file */ }
+}
+```
+
+### `mkdir(path)` / `rmdir(path)` / `remove(path)`
+
+Create directories, remove empty directories, or delete files.
+
+```cpp
+module.mkdir("logs");
+module.remove("temp.tmp");
+```
+
+### `listDir(path, entries, maxEntries)`
+
+List a directory. Fills an array of `DirEntry` (name, size, isDir).
+
+```cpp
+DirEntry entries[16];
+uint8_t n = module.listDir("/", entries, 16);
+for (uint8_t i = 0; i < n; i++) {
+  Serial.print(entries[i].isDir ? F("D ") : F("F "));
+  Serial.print(entries[i].name);
+  Serial.print(F(" "));
+  Serial.println(entries[i].size);
+}
+```
+
+### `version()` / `temperatureK()` / `adcPA5()` / `cardInfo()`
+
+Read module status and card information.
+
+```cpp
+char ver[16];
+module.version(ver, sizeof(ver));   // e.g. "18.7.6"
+
+uint16_t temp = module.temperatureK();
+uint16_t adc  = module.adcPA5();
+
+CardInfo info;
+module.cardInfo(&info);   // mounted, FAT type, sectors, free clusters
+```
+
+### `setClockTime(y, mo, d, h, mi, s)` / `reboot()` / `format(mode)`
+
+Set the module clock, reboot the module, or format the card (destructive).
+
+### `lastError()` / `fileOpen()`
+
+Check the last error code or whether a file is currently open.
+
+```cpp
+if (module.lastError() != MODULE_OK) { /* handle */ }
+if (module.fileOpen()) { module.close(); }
+```
+
+### C-style file API
+
+```cpp
+File *f = openFile(&module, "TEST.TXT", "w");
+fileWrite(f, buf, len);
+fileClose(f);
+```
+
+## 6. Build flavors
+
+| Flavor | Define | What you get |
+|---|---|---|
+| **Full** (default) | — | Everything above. 64 B chunks, 260 char paths. |
+| **`I2CSDMODULE_MINIMAL`** | `-DI2CSDMODULE_MINIMAL` | Core I/O + exists/fileSize/isDirectory only. 16 B chunks, 31 char paths. Ideal for 328P (Nano/Uno). |
+| **`Tinyi2cStorage`** | `#define Tinyi2cStorage` | ATtiny85/84: 8.3-only filenames, 16 B chunks, culled surface. Uses TinyWireM. |
+
+## 7. Error codes
+
+| Code | Meaning |
+|---|---|
+| `MODULE_OK` | No error |
+| `MODULE_NO_MODULE` | module not responding |
+| `MODULE_NO_FILE` | No file open |
+| `MODULE_OPEN_FAIL` | Open rejected |
+| `MODULE_CARD_ERR` | Card/filesystem error |
+| `MODULE_QUEUE_FULL` | module queue full |
+| `MODULE_INVALID` | Bad argument |
+| `MODULE_OVERFLOW` | module buffers full |
+| `MODULE_TIMEOUT` | Operation timed out |
+
+## 8. Examples
+
+The library includes ready-to-run examples:
+
+| Example | What it demonstrates |
+|---|---|
+| `BasicReadWrite` | 64 KB round-trip with CRC verification |
+| `FileSizeCheck` | Query file size, sized read |
+| `LongFileName` | Long filenames, nested directories |
+| `AbruptRecovery` | Survive mid-write power loss |
+| `WebSDModule` | ESP32 Wi-Fi file explorer (sync) |
+| `WebSDModuleAsync` | ESP32 Wi-Fi file explorer (async) |
+| `WebSDModuleEsp8266` | ESP8266 slim web test |
+| `NanoMinimal` | I2CSDMODULE_MINIMAL on Nano/Uno |
+| `Tiny85_16B` | ATtiny85 with Tinyi2cStorage |
+
+Each example folder contains a `.ino` sketch and a `README.md` with run
+instructions.
+
+## 9. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `begin()` returns false | Wrong address, no common GND, mixed 3.3 V/5 V | Check `0x6E` with an I²C scanner; use 3.3 V *or* 5 V, not both |
+| Small file OK, large file truncates | Power brown-out under SD write load | Power from 5 V *or* 3.3 V (one only); never double-power |
+| `lastError() == MODULE_TIMEOUT` | Bus too slow for the operation | Lower speed to 100/400 kHz, or increase timeout |
+| `MODULE_OVERFLOW` | Writes faster than the module can commit | Slow down; the library flow-paces automatically |
+| Card not mounted | exFAT card, or card not formatted | Reformat to FAT16/FAT32 on a PC |
+
+## 10. License
+
+MIT. Not affiliated with the SD Association.
+
+
+

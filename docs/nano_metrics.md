@@ -1,17 +1,17 @@
 # Arduino Nano (ATmega328P, COM6) — serial-only metrics
 
 No WiFi/network on Nano: all feedback is **Serial 115200 over COM6** (CH340 USB). 
-Bridge re-used single-master (same ATtiny2224 board as ESP8266/ESP32 benches).
+module re-used single-master (same I²C microSD Expansion board as ESP8266/ESP32 benches).
 
 ## Wiring (sketch owns Wire)
 
-| Nano (5 V) | Bridge (ATtiny3224) |
+| Nano (5 V) | module (I²C microSD Expansion) |
 |---|---|
 | A4 (SDA) | PA2 (SDA) |
 | A5 (SCL) | PA3 (SCL) |
 | GND | GND (common) |
 
-Bridge from its 3.3 V rail (5 V in from Nano `5V` allowed, do not double-power). Pull-ups: one set of 4.7 kΩ SDA/SCL → 5 V (400 kHz TWI max on AVR; 2.4 kΩ only helps at 1 MHz which AVR TWI can't reach). No discrete shifter (bridge PCB shifts).
+Power the module from **5V *or* 3.3V — pick one, never both** (bench used Nano `5V` via the regulator; a 3.3V supply feeds the rail directly while the HMIC5225 idles). Never feed 5V into the 3.3V net, never double-power both. No pull-ups fitted — use Nano/internal pull-ups (add no externals). No discrete shifter (module NVT2002 shifter handles either host logic level).
 
 ## Measured on this card
 
@@ -26,8 +26,11 @@ Bridge from its 3.3 V rail (5 V in from Nano `5V` allowed, do not double-power).
   | 256 KB | 26856/23119 | **9.5 / 11.0** | 59231/48583 | **4.3 / 5.2** |
   | 512 KB | 53624/46222 | **9.5 / 11.0** | 118472/97159 | **4.3 / 5.2** |
   Patterns/hashes: `25F70869`, `38A7EB93`, `821129F9` (same bytes both clocks, mismatches 0). So even an under-powered 328P (2 KB SRAM) streams half-MB files through 16 B/32 B AVR caps without a SdFat stack.
-- **SRAM/Flash (328P, -DBRIDGE_MINIMAL core build):** Nano sweep build = **1002 B total SRAM (48.9%) / 12 108 B total flash**. `WireOnly` baseline (core+Serial+Wire) = 366 B / 2 788 B. **Library-only host split ≈ 636 B SRAM / ≈8.0–8.5 KB flash** (library object ≈450 B SRAM incl. `_appendPath[31]` + shared `g_shared[32]`, rest is app buffers). SdFat reference (Nano, direct SPI): **FAT16/32 11.9 KB flash / 855 B SRAM**, exFAT 14.9 KB / 895 B — the bridge offloads the filesystem, halving host cost.
+- **SRAM/Flash (328P, -DI2CSDMODULE_MINIMAL core build):** Nano sweep build = **1002 B total SRAM (48.9%) / 12 108 B total flash**. `WireOnly` baseline (core+Serial+Wire) = 366 B / 2 788 B. **Library-only host split ≈ 636 B SRAM / ≈8.0–8.5 KB flash** (library object ≈450 B SRAM incl. `_appendPath[31]` + shared `g_shared[32]`, rest is app buffers). SdFat reference (Nano, direct SPI): **FAT16/32 11.9 KB flash / 855 B SRAM**, exFAT 14.9 KB / 895 B — the module offloads the filesystem, halving host cost.
 
 ## Repro
 
-`Copy-Item tests\NanoSweep\NanoSweep.ino src\main.cpp; pio run -e nano -t upload` (COM6, 57600 upload baud, 115200 monitor). Add `Wire.begin()` before `bridge.begin()` in every sketch — library keeps default pins only.
+`Copy-Item tests\NanoSweep\NanoSweep.ino src\main.cpp; pio run -e nano -t upload` (COM6, 57600 upload baud, 115200 monitor). Add `Wire.begin()` before `module.begin()` in every sketch — library keeps default pins only.
+
+
+

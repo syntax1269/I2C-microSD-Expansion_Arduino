@@ -1,21 +1,29 @@
 # Wiring
 
-## Bridge ↔ host (direct — no external shifter)
+## module ↔ host (direct — no external shifter)
 
-The bridge PCB already carries correct 5 V / 3.3 V level handling on **both**
-logic sides (bridge rail = 3.3 V native SD + 3.3 V logic). Host hookup is
-**direct**: `SDA↔SDA`, `SCL↔SCL`, common `GND`, host supply on the host side,
-bridge 3.3 V rail on the bridge side. Do **not** add a discrete level shifter.
+The module PCB carries 5 V / 3.3 V level handling (NVT2002 bidirectional
+shifter); no pull-up resistors are fitted on the module — use your
+host/MCU internal pull-ups. Host hookup is **direct**:
+`SDA↔SDA`, `SCL↔SCL`, common `GND`. Do **not** add a discrete level shifter
+and do **not** add external pull-ups. The shifter mates with a 3.3 V host
+*or* a 5 V host — pick one, not both (don't tie 3.3 V and 5 V systems to
+the same bus).
 
-| Wire | Host example (ESP32) | Bridge (ATtiny3224) |
+| Wire | Host example (ESP32) | module (I²C microSD Expansion) |
 |---|---|---|
 | SDA | GPIO21 | PA2 |
 | SCL | GPIO22 | PA3 |
 | GND | GND | GND |
-| Supply | host 3.3 V / 5 V logic | bridge 3.3 V rail |
+| Supply (OR) | **5V in *or* 3.3V in — choose one** | 5V to regulator / 3.3V to rail |
 
-- **Pull-ups:** `2.4 kΩ–4.7 kΩ` from SDA and SCL to the host supply (on either the host or the bridge side — one set total). At 1 MHz use `2.4 kΩ`.
-- **Address:** default `0x6E`. The bridge honors live `I2C_SET_ADDR` (`0x6A–0x6F`); the library probes `0x6E` first, then the range, and `begin(addr, sclHz)` can pin a specific address.
+- **Power (critical):** feed **5V *or* 3.3V, never both**. 5V drives the
+  onboard HMIC5225-3.3 regulator (3.3V out to ATtiny/SD); 3.3V drives the
+  regulated rail directly (regulator idles via reverse-leakage protection).
+  Never feed 5 V into the 3.3 V net. Power the host from its own supply
+  with common GND.
+- **Pull-ups:** **none fitted on module** — use host/MCU internal pull-ups (add no externals).
+- **Address:** default `0x6E`. The module honors live `I2C_SET_ADDR` (`0x6A–0x6F`); the library probes `0x6E` first, then the range, and `begin(addr, sclHz)` can pin a specific address.
 
 ## Speeds
 
@@ -31,5 +39,8 @@ bridge 3.3 V rail on the bridge side. Do **not** add a discrete level shifter.
 
 ## SD card
 
-- FAT16/FAT32 with LFN, 128 B bridge blocks, 5 MHz SPI ceiling. Cards >32 GiB may need exFAT on a PC first — reformat to FAT32 before use.
+- FAT16/FAT32 with LFN, 128 B module blocks, 5 MHz SPI ceiling. Cards >32 GiB may need exFAT on a PC first — reformat to FAT32 before use.
 - `format()` is **explicit only** (no token); guards live in sketch/UI code.
+
+
+

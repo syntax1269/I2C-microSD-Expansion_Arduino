@@ -1,28 +1,32 @@
 // AllApi.ino — kitchen-sink that references every library API for size comparison.
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 #include <Wire.h>
-I2CSDBridge bridge;
+I2CmicroSD module;
 static DirEntry ent[8];
 void setup() {
   Serial.begin(115200);
   Wire.begin();
-  bridge.begin(0x6E, 400000);
-  char v[24]; bridge.version(v, 24);
-  bridge.temperatureK();
-  bridge.adcPA5();
-  CardInfo ci; bridge.cardInfo(&ci);
-  bridge.setClockTime(26, 1, 1, 0, 0, 0);
-  bridge.mkdir("/A"); bridge.rmdir("/A");
-  bridge.remove("/A");
-  bridge.listDir("/", ent, 8);
-  bridge.reboot();
-  bridge.format(0);
-  bridge.exists("/A");
-  bridge.fileSize("/A");
-  bridge.isDirectory("/A");
-  bridge.setPollInterval(10);
-  StatusFrame st; bridge.readStatus(st);
-  bridge.waitForOpComplete(0, 1000);
-  bridge.waitForCommitted(0, 1000);
+  module.begin(0x6E, 400000);
+  char v[24]; module.version(v, 24);
+  module.temperatureK();
+  module.adcPA5();
+  CardInfo ci; module.cardInfo(&ci);
+  module.setClockTime(26, 1, 1, 0, 0, 0);
+  module.mkdir("/A"); module.rmdir("/A");
+  module.remove("/A");
+  module.listDir("/", ent, 8);
+  module.reboot();
+  module.format(0);
+  module.exists("/A");
+  module.fileSize("/A");
+  module.isDirectory("/A");
+  module.setPollInterval(10);
+  StatusFrame st; module.readStatus(st);
+  module.waitForOpComplete(0, 1000);
+  module.waitForCommitted(0, 1000);
 }
 void loop() {}
+
+
+
+

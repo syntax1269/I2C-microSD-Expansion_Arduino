@@ -3,10 +3,10 @@
 // Run @ 100 kHz (begin(0x6E,100000)); the M2 gate is proven here. 1 MHz is
 // proven for the M1 data path (RoundTrip64K D660AF09); legacy small-op bursts
 // at 1 MHz show a first-open-after-mkdir worker-queue flake (see CHANGELOG).
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CSDBridge bridge;
+I2CmicroSD module;
 
 static int gFails = 0;
 static void check(bool ok, const char *what) {
@@ -21,14 +21,14 @@ static DirEntry entries[4];  // cap 4, just enough for the battery
 void setup() {
   Serial.begin(115200);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!bridge.begin(0x6E, 100000)) {
+  if (!module.begin(0x6E, 100000)) {
     Serial.println(F("LegacyOps: begin FAILED"));
     return;
   }
   Serial.println(F("=== LEGACY library test (alegtest 17 checks) ==="));
   StatusFrame st0;
-  if (!bridge.readStatus(st0) || st0.rev != 2) {
-    Serial.println(F("LegacyOps: bridge not rev 2"));
+  if (!module.readStatus(st0) || st0.rev != 2) {
+    Serial.println(F("LegacyOps: module not rev 2"));
     return;
   }
 
@@ -45,23 +45,23 @@ void setup() {
   // 01 MAKE_DIR
   {
     StatusFrame sb;
-    bool s0 = bridge.readStatus(sb);
+    bool s0 = module.readStatus(sb);
     char b0[96];
     snprintf(b0, sizeof(b0), "PRE-MKDIR rev=%u state=%u opDone=%u err=%u ok=%d",
              (unsigned)sb.rev, (unsigned)sb.state, (unsigned)sb.opDone,
              (unsigned)sb.error, s0 ? 1 : 0);
     Serial.println(b0);
   }
-  bool okMk = bridge.mkdir(dirC);
+  bool okMk = module.mkdir(dirC);
   {
     char b[64];
     // Harness tolerance: mkdir on an existing dir reports ERR_CARD but the
     // dir is usable (leftover from a prior aborted run). Pass if it exists.
-    bool mkOk = okMk || bridge.isDirectory(dirC);
-    snprintf(b, sizeof(b), "MAKE_DIR %s -> %s err=%d", dirC, mkOk ? "OK" : "FAIL", (int)bridge.lastError());
+    bool mkOk = okMk || module.isDirectory(dirC);
+    snprintf(b, sizeof(b), "MAKE_DIR %s -> %s err=%d", dirC, mkOk ? "OK" : "FAIL", (int)module.lastError());
     check(mkOk, b);
     StatusFrame sa;
-    if (bridge.readStatus(sa)) {
+    if (module.readStatus(sa)) {
       char b2[96];
       snprintf(b2, sizeof(b2), "POST-MKDIR rev=%u state=%u opDone=%u err=%u",
                (unsigned)sa.rev, (unsigned)sa.state, (unsigned)sa.opDone, (unsigned)sa.error);
@@ -73,19 +73,19 @@ void setup() {
   {
     char fp0[80];
     snprintf(fp0, sizeof(fp0), "%s/%s", dirC, fileC);
-    if (bridge.exists(fp0)) bridge.remove(fp0);
+    if (module.exists(fp0)) module.remove(fp0);
   }
   // 02 IS_DIRECTORY(dir)==1
-  check(bridge.isDirectory(dirC), "IS_DIRECTORY(dir)==1");
+  check(module.isDirectory(dirC), "IS_DIRECTORY(dir)==1");
   // 03 LIST_DIR(dir) — empty dir enumerates to 0, no error
   {
-    uint8_t n = bridge.listDir(dirC, entries, 4);
-    check(bridge.lastError() == BRIDGE_OK && n == 0, "LIST_DIR(empty)==0");
+    uint8_t n = module.listDir(dirC, entries, 4);
+    check(module.lastError() == MODULE_OK && n == 0, "LIST_DIR(empty)==0");
   }
   // 04 WRITE_FILE P1 (via async "w" — same final file as 0x02)
   const uint8_t p1[] = {'H','E','L','L','O','-','L','E','G','A','C','Y','-','1','2','3','4'};
   {
-    File *f = openFile(&bridge, filePath, "w");
+    File *f = openFile(&module, filePath, "w");
     if (!f) {
       check(false, "WRITE_FILE P1");
     } else {
@@ -95,16 +95,16 @@ void setup() {
     }
   }
   // 05/06 EXISTS
-  check(bridge.exists(filePath), "FILE_EXISTS(file)==1");
-  check(!bridge.exists(missing), "FILE_EXISTS(missing)==0");
+  check(module.exists(filePath), "FILE_EXISTS(file)==1");
+  check(!module.exists(missing), "FILE_EXISTS(missing)==0");
   // 07 FILE_SIZE == sizeof(P1)
-  check(bridge.fileSize(filePath) == sizeof(p1), "FILE_SIZE==sizeof(P1)");
+  check(module.fileSize(filePath) == sizeof(p1), "FILE_SIZE==sizeof(P1)");
   // 08 IS_DIRECTORY(file)==0
-  check(!bridge.isDirectory(filePath), "IS_DIRECTORY(file)==0");
+  check(!module.isDirectory(filePath), "IS_DIRECTORY(file)==0");
   // 09 APPEND_FILE P2 via open "a" (legacy 0x04)
   const uint8_t p2[] = {'+','A','P','P','E','N','D','-','A','B','C','D'};
   {
-    File *f = openFile(&bridge, filePath, "a");
+    File *f = openFile(&module, filePath, "a");
     if (!f) {
       check(false, "APPEND_FILE");
     } else {
@@ -114,13 +114,13 @@ void setup() {
     }
   }
   // 10 FILE_SIZE after append
-  check(bridge.fileSize(filePath) == sizeof(p1) + sizeof(p2), "FILE_SIZE after append");
+  check(module.fileSize(filePath) == sizeof(p1) + sizeof(p2), "FILE_SIZE after append");
   // 11 FILE_SIZE before read
-  uint32_t expectLen = bridge.fileSize(filePath);
+  uint32_t expectLen = module.fileSize(filePath);
   check(expectLen == sizeof(p1) + sizeof(p2), "FILE_SIZE before read");
   // 12/13 READ_FILE exact verify P1+P2 (File "r" -> async 0x25 stream)
   if (expectLen != 0) {
-    File *f = openFile(&bridge, filePath, "r");
+    File *f = openFile(&module, filePath, "r");
     check(f != nullptr, "READ_FILE open");
     if (f) {
       uint8_t recv[64];
@@ -135,14 +135,14 @@ void setup() {
     }
   }
   // 14 CLOCK_SET
-  bridge.setClockTime(26, 11, 7, 12, 30, 0);
-  check(bridge.lastError() == BRIDGE_OK, "CLOCK_SET ACK");
+  module.setClockTime(26, 11, 7, 12, 30, 0);
+  check(module.lastError() == MODULE_OK, "CLOCK_SET ACK");
   // 15 REMOVE_FILE
-  check(bridge.remove(filePath), "REMOVE_FILE");
+  check(module.remove(filePath), "REMOVE_FILE");
   // 16 EXISTS after remove == 0
-  check(!bridge.exists(filePath), "FILE_EXISTS after remove==0");
+  check(!module.exists(filePath), "FILE_EXISTS after remove==0");
   // 17 REMOVE_DIR (empty)
-  check(bridge.rmdir(dirC), "REMOVE_DIR (empty)");
+  check(module.rmdir(dirC), "REMOVE_DIR (empty)");
 
   Serial.println(gFails == 0 ? F("=== LEGACY library test PASSED ===")
                               : F("=== LEGACY library test FAILED ==="));
@@ -152,13 +152,13 @@ void setup() {
   // Populated LFN dir: 3 files with LFN names
   char ldir[44];
   snprintf(ldir, sizeof(ldir), "ListDir_LFN_%lu", (unsigned long)id);
-  bridge.mkdir(ldir);
+  module.mkdir(ldir);
   const char *fnames[3] = {"LongFileName_One.BIN", "LongFileName_Two.BIN", "LongFileName_Three.BIN"};
   const uint8_t npayload[3] = {11, 22, 33};
   for (int k = 0; k < 3; k++) {
     char fp[96];
     snprintf(fp, sizeof(fp), "%s/%s", ldir, fnames[k]);
-    File *f = openFile(&bridge, fp, "w");
+    File *f = openFile(&module, fp, "w");
     if (f) {
       // Payload of npayload[k] bytes cycling value (k+1).
       uint8_t buf[64];
@@ -169,17 +169,17 @@ void setup() {
       char bb[96];
       snprintf(bb, sizeof(bb), "  write %s n=%lu w=%lu close=%d sz=%lu",
                fnames[k], (unsigned long)n, (unsigned long)ww, cc ? 1 : 0,
-               (unsigned long)bridge.fileSize(fp));
+               (unsigned long)module.fileSize(fp));
       Serial.println(bb);
     } else {
       char bb[96];
-      snprintf(bb, sizeof(bb), "  open FAILED %s err=%d", fnames[k], (int)bridge.lastError());
+      snprintf(bb, sizeof(bb), "  open FAILED %s err=%d", fnames[k], (int)module.lastError());
       Serial.println(bb);
     }
   }
   {
-    uint8_t n = bridge.listDir(ldir, entries, 4);
-    bool ok = (n == 3) && bridge.lastError() == BRIDGE_OK;
+    uint8_t n = module.listDir(ldir, entries, 4);
+    bool ok = (n == 3) && module.lastError() == MODULE_OK;
     if (ok) {
       for (uint8_t i = 0; i < n; i++) {
         if (entries[i].isDir != 0) ok = false;
@@ -198,60 +198,60 @@ void setup() {
       check(ok && all, "LISTDIR populated 3 LFN files (F + sizes)");
     } else {
       char b[48];
-      snprintf(b, sizeof(b), "LISTDIR populated count=%u err=%d", (unsigned)n, (int)bridge.lastError());
+      snprintf(b, sizeof(b), "LISTDIR populated count=%u err=%d", (unsigned)n, (int)module.lastError());
       Serial.println(b);
       check(false, "LISTDIR populated 3 LFN files");
     }
     // Empty dir
     char edir[44];
     snprintf(edir, sizeof(edir), "ListDir_Empty_%lu", (unsigned long)id);
-    bridge.mkdir(edir);
-    uint8_t n0 = bridge.listDir(edir, entries, 4);
-    check(n0 == 0 && bridge.lastError() == BRIDGE_OK, "LISTDIR empty==0");
+    module.mkdir(edir);
+    uint8_t n0 = module.listDir(edir, entries, 4);
+    check(n0 == 0 && module.lastError() == MODULE_OK, "LISTDIR empty==0");
     // Missing path -> 0 + error
-    uint8_t nm = bridge.listDir("NoSuchDirZZZ", entries, 4);
-    check(nm == 0 && bridge.lastError() != BRIDGE_OK, "LISTDIR missing==0+err");
+    uint8_t nm = module.listDir("NoSuchDirZZZ", entries, 4);
+    check(nm == 0 && module.lastError() != MODULE_OK, "LISTDIR missing==0+err");
     // File-as-dir -> 0 + error
     char fp0[96];
     snprintf(fp0, sizeof(fp0), "%s/%s", ldir, fnames[0]);
-    uint8_t nf = bridge.listDir(fp0, entries, 4);
-    check(nf == 0 && bridge.lastError() != BRIDGE_OK, "LISTDIR file-as-dir==0+err");
+    uint8_t nf = module.listDir(fp0, entries, 4);
+    check(nf == 0 && module.lastError() != MODULE_OK, "LISTDIR file-as-dir==0+err");
     // Cleanup
     for (int k = 0; k < 3; k++) {
       char fp[96];
       snprintf(fp, sizeof(fp), "%s/%s", ldir, fnames[k]);
-      bridge.remove(fp);
+      module.remove(fp);
     }
-    bridge.rmdir(ldir);
-    bridge.rmdir(edir);
+    module.rmdir(ldir);
+    module.rmdir(edir);
   }
 
   // ---- M2 info (0x0F/0x17/0x18/0x29) ----
   Serial.println(F("=== M2 info (version/temp/adc/cardInfo) ==="));
   char vbuf[24];
-  uint8_t vlen = bridge.version(vbuf, sizeof(vbuf));
+  uint8_t vlen = module.version(vbuf, sizeof(vbuf));
   {
     char b[48];
     snprintf(b, sizeof(b), "VERSION \"%s\" len=%u", vbuf, (unsigned)vlen);
     Serial.println(b);
     check(vlen > 0 && vbuf[0] == '1' && vbuf[1] == '8', "VERSION 18.x");
   }
-  uint16_t tk = bridge.temperatureK();
+  uint16_t tk = module.temperatureK();
   {
     char b[40];
     snprintf(b, sizeof(b), "TEMP %u K", (unsigned)tk);
     Serial.println(b);
-    check(tk >= 250 && tk <= 340 && bridge.lastError() == BRIDGE_OK, "TEMP_READ");
+    check(tk >= 250 && tk <= 340 && module.lastError() == MODULE_OK, "TEMP_READ");
   }
-  uint16_t adc = bridge.adcPA5();
+  uint16_t adc = module.adcPA5();
   {
     char b[44];
-    snprintf(b, sizeof(b), "ADC PA5 %u counts err=%d", (unsigned)adc, (int)bridge.lastError());
+    snprintf(b, sizeof(b), "ADC PA5 %u counts err=%d", (unsigned)adc, (int)module.lastError());
     Serial.println(b);
-    check(bridge.lastError() == BRIDGE_OK || (adc == 0xFFFF), "ADC_READ_PA5");
+    check(module.lastError() == MODULE_OK || (adc == 0xFFFF), "ADC_READ_PA5");
   }
   CardInfo ci;
-  bool ciOk = bridge.cardInfo(&ci);
+  bool ciOk = module.cardInfo(&ci);
   {
     char b[80];
     snprintf(b, sizeof(b), "CARD_INFO mounted=%u fat=%u sc=%lu fc=%lu sck=%lu",
@@ -267,3 +267,7 @@ void setup() {
 }
 
 void loop() {}
+
+
+
+

@@ -1,10 +1,10 @@
-// MinimalNano.ino — Nano (ATmega328P) demo for -DBRIDGE_MINIMAL builds.
+// MinimalNano.ino — Nano (ATmega328P) demo for -DI2CSDMODULE_MINIMAL builds.
 // Only core APIs: begin, openFile("r"/"w"/"a"), fileRead/fileWrite/fileClose,
 // fileSize/exists/isDirectory. No mkdir/listDir/version/cardInfo etc.
-#include <ATtiny3224_I2C_SD_Bridge.h>
+#include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CSDBridge bridge;
+I2CmicroSD module;
 static uint8_t chunk[64];
 static uint8_t buf[128];
 
@@ -18,9 +18,9 @@ void setup() {
   delay(300);
   Wire.begin();  // A4/A5 defaults on Nano
   Serial.println("=== Nano minimal ===");
-  if (!bridge.begin(0x6E, 400000)) { Serial.println("begin FAILED"); return; }
+  if (!module.begin(0x6E, 400000)) { Serial.println("begin FAILED"); return; }
   delay(8000);
-  File *w = openFile(&bridge, "MINI64.BIN", "w");
+  File *w = openFile(&module, "MINI64.BIN", "w");
   if (!w) { Serial.println("open w FAILED"); return; }
   uint32_t t0 = millis();
   for (uint32_t off = 0; off < 65536; off += 64) {
@@ -30,7 +30,7 @@ void setup() {
   uint32_t wms = millis() - t0;
   if (!fileClose(w)) { Serial.println("close w FAILED"); return; }
   Serial.print("wrote 65536 in "); Serial.print(wms); Serial.println(" ms");
-  File *r = openFile(&bridge, "MINI64.BIN", "r");
+  File *r = openFile(&module, "MINI64.BIN", "r");
   if (!r) { Serial.println("open r FAILED"); return; }
   uint32_t c = 0xFFFFFFFFUL, got = 0, mism = 0;
   uint32_t t1 = millis();
@@ -51,11 +51,11 @@ void setup() {
     (got == 65536 && mism == 0 && hash == 0xD660AF09UL) ? "PASS" : "FAIL");
   Serial.println(line);
   // append + queries
-  File *a = openFile(&bridge, "NANO.TXT", "a");
+  File *a = openFile(&module, "NANO.TXT", "a");
   if (a) { const uint8_t m[] = {'!'}; fileWrite(a, m, 1); fileClose(a); Serial.println("append OK"); }
-  Serial.print("size="); Serial.println((unsigned long)bridge.fileSize("NANO.TXT"));
-  Serial.println(bridge.exists("NANO.TXT") ? "exists 1" : "exists 0");
-  Serial.println(bridge.isDirectory("/") ? "isDir / 1" : "isDir / 0");
+  Serial.print("size="); Serial.println((unsigned long)module.fileSize("NANO.TXT"));
+  Serial.println(module.exists("NANO.TXT") ? "exists 1" : "exists 0");
+  Serial.println(module.isDirectory("/") ? "isDir / 1" : "isDir / 0");
   Serial.println("=== Nano minimal done ===");
 }
 
@@ -64,3 +64,7 @@ void loop() {
   if (millis() - last > 5000) { last = millis(); Serial.println("heartbeat mini"); }
   delay(100);
 }
+
+
+
+

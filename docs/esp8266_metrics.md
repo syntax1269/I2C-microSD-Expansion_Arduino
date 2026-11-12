@@ -1,6 +1,6 @@
 # ESP8266 (ESP-01S) + ESP32 — measured metrics
 
-Two hosts, same ATtiny3224 bridge v18.7.6 (rev 2), same host library, same
+Two hosts, same I²C microSD Expansion module v18.7.6 (rev 2), same host library, same
 pattern `b[i]=(i*7+3)&0xFF`, streamed write→commit→read→verify. ESP8266
 erase at start; cards differ (ESP8266 FAT16/SD2 1.98 GiB, ESP32 FAT32/SDHC 7.82 GiB).
 
@@ -24,14 +24,14 @@ ESP01S pins: SDA GPIO0 / SCL GPIO2 (scanner 0x6E ACK at 100k+400k; GPIO4/5 zero 
 |---|---|
 | LegacyOps | 17/17 @100k/400k (1 MHz: worker-queue flake in smol ops) |
 | BasicReadWrite 64 KB | PASS, CRC `D660AF09` @400k+1M |
-| 1 MB WebSDBridge (sync) | **19.0 KiB/s up / 14.7 KiB/s down** @1 MHz |
-| 1 MB WebSDBridgeAsync | **20.8 KiB/s up / 10.0 KiB/s down** @1 MHz (uncapped callback) |
+| 1 MB WebSDModule (sync) | **19.0 KiB/s up / 14.7 KiB/s down** @1 MHz |
+| 1 MB WebSDModuleAsync | **20.8 KiB/s up / 10.0 KiB/s down** @1 MHz (uncapped callback) |
 
 Takeaway: ESP8266 @160 MHz @1 MHz (22.7/23.1 KiB/s streamed) exceeds ESP32's
 HTTP-layer numbers because the sweep here is raw I2C without TCP/HTTP framing — not comparable to the web demo. 
 The useful comparison is within-MCU CPU clock effect: 80→160 MHz gains only show at 1 MHz Fm+.
 
-## Web browser test — ESP8266 slim (`examples/WebSDBridgeEsp8266`, COM5 @ 10.9.50.148)
+## Web browser test — ESP8266 slim (`examples/WebSDModuleEsp8266`, COM5 @ 10.9.50.148)
 
 Slim port (streamed HTML, 8 DirEntries) — full 16 KB Explorer does not fit ESP8266 DRAM (`.bss` outside `dram0`). WiFi `Cybus`, I2C 1 MHz SDA0/SCL2.
 
@@ -54,3 +54,7 @@ Copy-Item tests\SweepEsp8266\Sweep.ino src\main.cpp
 pio run -e esp8266_80 && python ~/.platformio/packages/tool-esptoolpy/esptool.py --port COM5 --baud 115200 write_flash 0x00000 .pio\build\esp8266_80\firmware.bin
 pio run -e esp8266_160 && python ~/.platformio/packages/tool-esptoolpy/esptool.py --port COM5 --baud 115200 write_flash 0x00000 .pio\build\esp8266_160\firmware.bin
 ```
+
+
+
+
