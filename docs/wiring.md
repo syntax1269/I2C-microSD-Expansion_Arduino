@@ -3,7 +3,7 @@
 ## module ↔ host (direct — no external shifter)
 
 The module PCB carries 5 V / 3.3 V level handling (NVT2002 bidirectional
-shifter); no pull-up resistors are fitted on the module — use your
+shifter); 3.3k pull-up resistors are fitted on the module (disable via underside trace cut); use your
 host/MCU internal pull-ups. Host hookup is **direct**:
 `SDA↔SDA`, `SCL↔SCL`, common `GND`. Do **not** add a discrete level shifter
 and do **not** add external pull-ups. The shifter mates with a 3.3 V host
@@ -22,7 +22,7 @@ the same bus).
   regulated rail directly (regulator idles via reverse-leakage protection).
   Never feed 5 V into the 3.3 V net. Power the host from its own supply
   with common GND.
-- **Pull-ups:** **none fitted on module** — use host/MCU internal pull-ups (add no externals).
+- **Pull-ups:** **3.3k fitted on module** (disable via underside trace cut if host supplies its own). — use host/MCU internal pull-ups (add no externals).
 - **Address:** default `0x6E`. The module honors live `I2C_SET_ADDR` (`0x6A–0x6F`); the library probes `0x6E` first, then the range, and `begin(addr, sclHz)` can pin a specific address.
 
 ## Speeds

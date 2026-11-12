@@ -11,7 +11,7 @@ module re-used single-master (same I²C microSD Expansion board as ESP8266/ESP32
 | A5 (SCL) | PA3 (SCL) |
 | GND | GND (common) |
 
-Power the module from **5V *or* 3.3V — pick one, never both** (bench used Nano `5V` via the regulator; a 3.3V supply feeds the rail directly while the HMIC5225 idles). Never feed 5V into the 3.3V net, never double-power both. No pull-ups fitted — use Nano/internal pull-ups (add no externals). No discrete shifter (module NVT2002 shifter handles either host logic level).
+Power the module from **5V *or* 3.3V — pick one, never both** (bench used Nano `5V` via the regulator; a 3.3V supply feeds the rail directly while the HMIC5225 idles). Never feed 5V into the 3.3V net, never double-power both. 3.3k pull-ups fitted on module (disable via underside trace cut if host supplies its own); 3.3k over 4.7k for FM+ (1 MHz). No discrete shifter (module NVT2002 shifter handles either host logic level).
 
 ## Measured on this card
 

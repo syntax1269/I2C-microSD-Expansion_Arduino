@@ -14,7 +14,7 @@ module + this library — not the legacy sync protocol).
 
 Wiring: ESP32 `GPIO21=SDA`, `GPIO22=SCL` → module `PA2/PA3`, common GND,
 power the module from **5V *or* 3.3V (one only, never both)**, module `0x6E`,
-**no external pull-ups or shifter** (no pull-ups fitted — use ESP32 internal;
+**no external pull-ups or shifter** (3.3k pull-ups fitted, disable via underside trace cut if needed; use ESP32 internal;
 module PCB carries NVT2002 5 V/3.3 V handling). Library `module.begin(0x6E, 400000)`.
 
 ## Bench results (ESP32 @ 400 kHz, DHCP 10.9.50.188)
