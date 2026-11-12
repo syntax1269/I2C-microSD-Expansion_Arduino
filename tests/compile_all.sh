@@ -1,5 +1,5 @@
 #!/bin/sh
-# compile_all.sh — dual-toolchain compile matrix (PHASE3.md §8).
+# compile_all.sh - dual-toolchain compile matrix.
 # M3: examples + docs (each example builds on both toolchains; bench runs on ESP32).
 set -e
 

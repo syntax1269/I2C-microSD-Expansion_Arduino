@@ -5,6 +5,12 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.29] - 2026-11-12
+
+### Added
+
+- **NeoPixel (WS2812B) output + expansion-pin control:** new public API on `I2CmicroSD` — `bitbangSetMode(pin)`, `bitbangBuffer(offset, data, len)`, `bitbangExecute(profile)`, `bitbangClear()`, plus the one-call convenience `showNeoPixels(pin, grb, pixelCount)` and the pin helpers `setPinMode(pin, mode)` / `writePin(pin, value)`. Frames are pushed as raw GRB bytes (one byte per channel, green first) into the module's frame workspace and latched by the NeoPixel profile; long frames are streamed as consecutive workspace writes. Transport-only: no LED library, no `String`, no heap. New constants in `protocol.h`: `MODULE_PIN_PA5` / `MODULE_PIN_PB2` / `MODULE_PIN_PB3` and `MODULE_BITBANG_PROFILE_NEOPIXEL` / `MODULE_BITBANG_PROFILE_SCRIPT`.
+
 ## [0.1.28] - 2026-11-08
 
 ### Changed
@@ -178,7 +184,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Tested
 
-- **ESP32 bench @ 400 kHz, DHCP 10.9.50.188** (Serial `HTTP server started @ http://10.9.50.188/`): `/api/status` → `rev=2/state=5`, `/api/version` → `18.7.6`, `/api/info` → `mounted=1 FAT32 SDHC`, `/api/list?DIR=/` → 3 entries incl. uploaded `ct.txt size=38`, upload `ct.txt` → `OK 38`, `/api/size` → `size 38 exists 1`, `/download` → byte-identical, `/deleteFile` → 303 with root list sans `ct.txt`. Serial console is the IP source (DHCP), curl is the test harness (`curl.exe` on Windows).
+- **ESP32 bench @ 400 kHz, DHCP 10.9.50.188** (Serial `HTTP server started @ http://10.9.50.188/`): `/api/status` → `rev=2/state=5`, `/api/version` → `18.7.6`, `/api/info` → `mounted=1 FAT32 SDHC`, `/api/list?DIR=/` → 3 entries incl. uploaded `ct.txt size=38`, upload `ct.txt` → `OK 38`, `/api/size` → `size 38 exists 1`, `/download` → byte-identical, `/deleteFile` → 303 with root list sans `ct.txt`. Serial console is the IP source (DHCP), curl is the test client (`curl.exe` on Windows).
 
 ## [0.1.4] - 2026-11-07
 
@@ -213,7 +219,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Open retry now matches harness (6×, not 3×); first-attempt barrier unconditional (sticky-ERROR clear), queue saturation note for 1 MHz.
+- Open retry now uses 6 attempts (not 3); first-attempt barrier unconditional (sticky-ERROR clear), queue saturation note for 1 MHz.
 
 ### Tested
 
@@ -223,7 +229,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Build (tests, both toolchains)
 
-- `tests/compile_all.sh` now builds all 4 examples on arduino-cli (Uno); bench runs via `src/main.cpp` copy (PIO `esp32dev`). Full large-transfer equivalent: `BasicReadWrite` 64 KB green; `asweep`-grade 0.5–3 MB remains harness oracle (firmware `asweep`).
+- `tests/compile_all.sh` now builds all 4 examples on arduino-cli (Uno); bench runs via `src/main.cpp` copy (PIO `esp32dev`). Full large-transfer equivalent: `BasicReadWrite` 64 KB green; 0.5–3 MB transfers remain the reference oracle.
 
 ## [0.1.2] - 2026-11-07
 
@@ -232,7 +238,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Legacy queries + dirs + info** (`src/I2C_microSD_Expansion.{h,cpp}`): file/exists/size/directory queries, mkdir/rmdir/remove, version, temperature, ADC, card info, clock, reboot, format.
 - **Append (MUST):** `openFile(p,"a")` → legacy **append 0x04**, one ≤64 B chunk per atomic APPEND transaction (module RX limit); `File` mode `2`. `read()` on an append handle returns `INVALID`.
 - **Directory listing (MUST):** `listDir(path, out, outCap)` enumerates the v18.7.6 `0x08` TX-stream (`F`/`D` + NUL basename + 4 B size LE, `0xFF` term), streaming state-machine parse (names capped 63, no 4 KB buffer); empty ⇒ 0/OK, missing/file-as-dir ⇒ 0/OPEN_FAIL (module reports `ST_ERROR`+`ERR_NONE`, checked explicitly, barrier error preserved).
-- **Timing/errors/recovery (§3.3):** `timeoutScaled = base × 100000/sclHz` but **never below `base`** (harness waits fixed 15 s; worker time doesn't track I2C clock — fixed a 1 MHz false-timeout); ≥2× below 50 kHz Sm, cap 120 s; Wire error table (0/1/2/3/4/5) in `normalizeWire`; bus-busy stub + address probe in `begin()` (full 9-clock USI equiv in M4); path table (length-only gate; SdFat handles `/`, case, LFN 259).
+- **Timing/errors/recovery:** `timeoutScaled = base × 100000/sclHz` but **never below `base`** (the host waits a fixed 15 s; worker time doesn't track I2C clock — fixed a 1 MHz false-timeout); ≥2× below 50 kHz Sm, cap 120 s; Wire error table (0/1/2/3/4/5) in `normalizeWire`; bus-busy stub + address probe in `begin()` (full 9-clock USI equivalent); path table (length-only gate; SdFat handles `/`, case, LFN 259).
 - **Tests:** `tests/LegacyOps/` — full `alegtest` 17 checks + `alistdir` battery (populated 3 LFN / empty / missing / file-as-dir) + `version/temp/adc/cardInfo`; `FILE_SIZE` before `READ` with exact verify.
 
 ### Tested

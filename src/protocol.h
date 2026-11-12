@@ -52,6 +52,14 @@
 #define MODULE_CMD_BITBANG_CLEAR     0x2E  // write: flush workspace to zeros
 #define MODULE_CMD_REBOOT       0x2F  // write: reboot module (WDT reset from loop)
 
+// Module expansion pin IDs (as used by the bit-bang and pin-control commands).
+#define MODULE_PIN_PA5  5
+#define MODULE_PIN_PB2  2
+#define MODULE_PIN_PB3  3
+// Bit-bang engine profiles.
+#define MODULE_BITBANG_PROFILE_NEOPIXEL 0x01
+#define MODULE_BITBANG_PROFILE_SCRIPT   0x02
+
 // ---- STATUS.state ----
 #define MODULE_ST_IDLE      0  // no active storage operation
 #define MODULE_ST_ACCEPTED  1  // request/payload safely copied into RAM

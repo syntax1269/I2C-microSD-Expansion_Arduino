@@ -13,7 +13,7 @@ Prints `wrote 65536 B in Nms` then `hash=D660AF09` + `PASS`.
 
 ## Proves
 
-- Harness `afulltest` 52/52, hash `D660AF09` (byte-perfect, 0 mismatches).
+- 52/52 checks, hash `D660AF09` (byte-perfect, 0 mismatches).
 
 
 

@@ -33,7 +33,7 @@ the same bus).
 | `Fm` (Fast-mode) | 400 kHz | ≈ 1.4 ms | write ≈ 17.7 KB/s, read ≈ 17.1 KB/s |
 | `Fm+` (Fast-mode-Plus) | 1 MHz | ≈ 0.6 ms | write ≈ 22.5 KB/s, read ≈ 23.0 KB/s |
 
-- All three are proven end-to-end on the bench (ESP32 harness, 0 mismatches to 3 MB). Classic AVR TWI hosts cap at 400 kHz (≈17 KB/s).
+- All three are proven end-to-end on the bench (0 mismatches to 3 MB). Classic AVR TWI hosts cap at 400 kHz (≈17 KB/s).
 - `Tinyi2cStorage` (USI) is **≤100 kHz only** and may fall back to `50/25/10 kHz Sm` per NXP UM10204 (see `docs/protocol.md`). Public docs call ≤100 kHz `Sm (≤100 kHz)` — never "Low-Speed".
 - Library uses whatever `Wire.setClock()` the sketch configures (via `begin(addr, sclHz)`); there is no clock setup inside the library besides that call.
 

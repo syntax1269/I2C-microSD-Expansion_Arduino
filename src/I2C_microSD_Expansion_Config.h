@@ -1,8 +1,8 @@
 #ifndef I2C_MICROSD_EXPANSION_CONFIG_H
 #define I2C_MICROSD_EXPANSION_CONFIG_H
 // I2C_microSD_Expansion_Config.h — sketch knobs only. No MCU macros.
-// Timeout scaling (M1/M2, §3.3): timeoutScaled = base x 100000/sclHz, >=2x below 50 kHz Sm.
-//   Bus-busy recovery (M1/M4) and per-core Wire error table also land here / in protocol.h.
+// Timeout scaling: timeoutScaled = base x 100000/sclHz, >=2x below 50 kHz Sm.
+//   Bus-busy recovery and per-core Wire error table also land here / in protocol.h.
 
 #include <stdint.h>
 
@@ -10,11 +10,11 @@
 #define I2CMICROSD_CHUNK_BYTES 64        // master push size, normal build (module blocks are 128 B)
 #define I2CMICROSD_POLL_MS 10            // STATUS poll pause
 #define I2CMICROSD_FLOW_POLL_MS 2        // rxFree re-check while write-blocked
-#define I2CMICROSD_OP_TIMEOUT_MS 15000   // x (100000/sclHz) at low clocks; >=2x below 50 kHz (§3.3)
+#define I2CMICROSD_OP_TIMEOUT_MS 15000   // x (100000/sclHz) at low clocks; >=2x below 50 kHz
 #define I2CMICROSD_COMMIT_TIMEOUT_MS 30000
 #define I2CMICROSD_PATH_MAX 260          // normal (LFN) — Tinyi2cStorage overrides below
 
-// Tinyi2cStorage (curtailed USI tiny build — see PHASE3.md §3.1).
+// Tinyi2cStorage (curtailed USI tiny build).
 #ifdef Tinyi2cStorage
 #undef I2CMICROSD_CHUNK_BYTES
 #define I2CMICROSD_CHUNK_BYTES 16        // USI tiny: 16-B chunks (<<4 indexing, no div)
@@ -35,6 +35,23 @@
 #define I2CMICROSD_CHUNK_BYTES 16
 #undef I2CMICROSD_PATH_MAX
 #define I2CMICROSD_PATH_MAX 31
+#endif
+
+// Bit-bang (WS2812B) frame payload per workspace write, in bytes. One write
+// is 1 command byte + 3 header bytes (offset LSB, offset MSB, length) +
+// payload, and the module reads the header and the payload as one command:
+// they must travel in the same bus transaction, and that transaction must fit
+// the host's I2C transmit buffer. Capped per core with a small margin:
+// TinyWireM 17 data bytes, AVR Wire 32 B, ESP/ESP8266 Wire 128 B.
+#if defined(Tinyi2cStorage)
+#undef I2CMICROSD_BITBANG_MAX
+#define I2CMICROSD_BITBANG_MAX 12
+#elif defined(__AVR__)
+#undef I2CMICROSD_BITBANG_MAX
+#define I2CMICROSD_BITBANG_MAX 26
+#else
+#undef I2CMICROSD_BITBANG_MAX
+#define I2CMICROSD_BITBANG_MAX 120
 #endif
 
 // AVR 328p families (Nano/Uno, 2 KB SRAM): Arduino Wire hard-codes a 32-byte

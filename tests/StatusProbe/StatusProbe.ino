@@ -1,5 +1,5 @@
-// StatusProbe.ino — M1 test: STATUS byte-for-byte vs harness astatus.
-// Prints rev/state/opDone/result matching ESP32 harness `astatus` format.
+// StatusProbe.ino - STATUS byte-for-byte vs the reference format.
+// Prints rev/state/opDone/result in the reference format.
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 

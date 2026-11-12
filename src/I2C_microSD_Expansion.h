@@ -76,6 +76,19 @@ class I2CmicroSD {
   bool isDirectory(const char *path);
 #endif
 
+  // ---- NeoPixel (WS2812B) output ----
+  // The module bit-bangs a data pin to drive a WS2812B strip. Frames are
+  // pushed as raw GRB bytes (one byte per channel, green first).
+  bool bitbangSetMode(uint8_t pin);                                  // CMD_BITBANG_SET_MODE
+  bool bitbangBuffer(uint16_t offset, const uint8_t *data, uint8_t len); // CMD_BITBANG_BUFFER
+  bool bitbangExecute(uint8_t profile);                              // CMD_BITBANG_EXECUTE
+  void bitbangClear();                                               // CMD_BITBANG_CLEAR
+  // Convenience: push a whole GRB frame and latch it in one call.
+  bool showNeoPixels(uint8_t pin, const uint8_t *grb, uint16_t pixelCount);
+  // Expansion-pin control (digital out / PWM on the module's spare pins).
+  bool setPinMode(uint8_t pin, uint8_t mode);
+  bool writePin(uint8_t pin, uint8_t value);
+
   ModuleError lastError() const;
   bool fileOpen() const;
 

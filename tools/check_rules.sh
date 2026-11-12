@@ -1,5 +1,5 @@
 #!/bin/sh
-# check_rules.sh — zero-heap / C++-abstraction grep gate (PHASE3.md §4).
+# check_rules.sh — zero-heap / C++-abstraction grep gate.
 # Fails if any forbidden token appears in src/ or examples/.
 set -e
 

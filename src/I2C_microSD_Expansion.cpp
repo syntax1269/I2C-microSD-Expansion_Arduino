@@ -95,7 +95,7 @@ size_t I2CmicroSD::receiveBytes(uint8_t *buf, size_t len) {
 #endif
 }
 
-// Wire error normalization (PHASE3.md §3.3). AVR/Pico/SAMD/esp core codes:
+// Wire error normalization. AVR/Pico/SAMD/esp core codes:
 // 0=OK, 1=data too long, 2=NACK address, 3=NACK data, 4=other, 5=bus timeout.
 ModuleError I2CmicroSD::normalizeWire(uint8_t wireErr) const {
   switch (wireErr) {
@@ -116,9 +116,9 @@ ModuleError I2CmicroSD::normalizeWire(uint8_t wireErr) const {
   }
 }
 
-// Timeout scaling (§3.3): base x 100000/sclHz, but never below base.
+// Timeout scaling: base x 100000/sclHz, but never below base.
 // Worker time (SPI 5 MHz, FAT mount) does not track I2C clock: at 1 MHz the
-// harness still waits 15 s fixed. Scale *up* only below 100 kHz; below 50 kHz
+// host still waits 15 s fixed. Scale *up* only below 100 kHz; below 50 kHz
 // Sm force >=2x base, cap 120 s.
 uint32_t I2CmicroSD::scaleTimeout(uint32_t base) const {
   if (_sclHz == 0) return base;
@@ -151,8 +151,8 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
   }
 #endif
 
-  // Bus-busy recovery stub (M1): 9 x dummy transactions. Full 9-clock + STOP
-  // (USI equivalent in M4, per §3.3) is not expressible via Wire alone; the
+  // Bus-busy recovery stub: 9 x dummy transactions. Full 9-clock + STOP
+  // (USI equivalent) is not expressible via Wire alone; the
   // address probe below absorbs the realistic stuck-bus case on ESP32.
   for (uint8_t i = 0; i < 9; i++) {
     I2C_BUS.beginTransmission(0x00);
@@ -256,9 +256,9 @@ void I2CmicroSD::barrierIfGap() {
   if (gap > 4000UL) (void)barrierCloseFlush();
 }
 
-// ---- M2 legacy helpers ----------
+// ---- Legacy helpers ----------
 
-// Path table (§3.3): firmware SdFat handles case/`/`/LFN; the library only
+// Path table: the module's filesystem handles case/`/`/LFN; the library only
 // length-checks (no silent truncation). Valid: "DIR/FILE", "/DIR", trailing
 // "/" (directory), LFN <=259. Invalid: NULL/empty/overlong (no I2C sent).
 // Tinyi2cStorage: strict 8.3 only (FILENAME.EXT or DIR/FILENAME.EXT, one '/'
@@ -334,8 +334,8 @@ bool I2CmicroSD::submitFilename(const char *path) {
   return err == 0;
 }
 
-// Legacy sync op (harness legacyOp verbatim): doneBefore -> 0x01 -> cmd ->
-// waitForOpComplete -> STATUS.result latch read after completion (v18.7.3).
+// Legacy sync op: doneBefore -> 0x01 -> cmd ->
+// waitForOpComplete -> STATUS.result latch read after completion.
 int I2CmicroSD::legacyOp(uint8_t cmd, const char *path, uint32_t *resultOut) {
   StatusFrame before;
   uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
@@ -499,7 +499,7 @@ bool I2CmicroSD::format(uint8_t mode) {
     _lastError = MODULE_INVALID;
     return false;
   }
-  // Explicit-only (no token); guards live in sketch/UI per §3.2.
+  // Explicit-only (no token); guards live in sketch/UI.
   StatusFrame before;
   uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
   g_shared[0] = mode;
@@ -649,7 +649,7 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
     }
     delay(_pollMs);
   }
-  // Barrier (harness alistdir CLOSE_FLUSH) to re-sync opDone after listing.
+  // Barrier (CLOSE_FLUSH) to re-sync opDone after listing.
   // Preserve a drain error across the barrier (barrier resets lastError).
   ModuleError preserved = _lastError;
   (void)barrierCloseFlush();
@@ -663,11 +663,121 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
 }
 #endif  // !Tinyi2cStorage && !I2CSDMODULE_MINIMAL
 
+// ---- Bit-bang / NeoPixel (WS2812B) ----
+//
+// The module drives a WS2812B strip from one of its expansion pins: the
+// host pushes raw GRB bytes into the module's frame workspace (0x2C) and
+// then triggers the blit (0x2D). Frames are plain GRB triplets — one byte
+// per channel, green first — so the host keeps full control of the colour
+// order without pulling in an LED library.
+//
+// A 0x2C command is 1 command byte + 3 header bytes (offset LSB, offset
+// MSB, payload length) + payload. The module counts the payload bytes of
+// that command and rejects any extra byte, so a command never carries more
+// payload than it announces, and the header plus the payload must travel
+// in the same bus transaction (the module reads them as one command). The
+// payload of a command is therefore capped by the host's I2C transmit
+// buffer (I2CMICROSD_BITBANG_MAX); a longer write is split into several
+// commands that continue at the next workspace offset.
+bool I2CmicroSD::bitbangBuffer(uint16_t offset, const uint8_t *data, uint8_t len) {
+  if (!data || len == 0) {
+    _lastError = MODULE_INVALID;
+    return false;
+  }
+  // The offset field is 16 bit: the written range must be addressable.
+  if ((uint32_t)offset + (uint32_t)len > 0xFFFFUL) {
+    _lastError = MODULE_INVALID;
+    return false;
+  }
+  uint16_t sent = 0;
+  while (sent < len) {
+    uint8_t chunk = (uint8_t)(len - sent);
+    if (chunk > I2CMICROSD_BITBANG_MAX) chunk = I2CMICROSD_BITBANG_MAX;
+    uint16_t off = (uint16_t)(offset + sent);
+    g_shared[0] = (uint8_t)(off & 0xFF);
+    g_shared[1] = (uint8_t)((off >> 8) & 0xFF);
+    g_shared[2] = chunk;
+    for (uint8_t i = 0; i < chunk; i++) g_shared[3 + i] = data[sent + i];
+    // Header and payload go out together: one command, one transaction.
+    if (sendCmd(MODULE_CMD_BITBANG_BUFFER, g_shared, (size_t)3 + chunk, true) != 0) return false;
+    sent = (uint16_t)(sent + chunk);
+  }
+  return true;
+}
+
+bool I2CmicroSD::bitbangSetMode(uint8_t pin) {
+  g_shared[0] = pin;
+  return sendCmd(MODULE_CMD_BITBANG_SET_MODE, g_shared, 1, true) == 0;
+}
+
+bool I2CmicroSD::bitbangExecute(uint8_t profile) {
+  g_shared[0] = profile;
+  return sendCmd(MODULE_CMD_BITBANG_EXECUTE, g_shared, 1, true) == 0;
+}
+
+void I2CmicroSD::bitbangClear() {
+  // 0x2E takes no payload: the module zeroes its workspace on STOP.
+  (void)sendCmd(MODULE_CMD_BITBANG_CLEAR, nullptr, 0, true);
+}
+
+// Convenience wrapper: set the data pin, push the whole GRB frame, latch it.
+bool I2CmicroSD::showNeoPixels(uint8_t pin, const uint8_t *grb, uint16_t pixelCount) {
+  if (!grb || pixelCount == 0) {
+    _lastError = MODULE_INVALID;
+    return false;
+  }
+  uint32_t bytes = (uint32_t)pixelCount * 3u;  // 3 bytes per pixel (GRB)
+  if (bytes > 255u * 3u) {                   // frame length field is 1 byte
+    _lastError = MODULE_INVALID;
+    return false;
+  }
+  if (!bitbangSetMode(pin)) return false;
+  // The frame length field of a workspace write is one byte, so a long
+  // frame goes out as several writes that continue at the next offset.
+  uint32_t sent = 0;
+  while (sent < bytes) {
+    uint8_t chunk = (uint8_t)((bytes - sent) > 255u ? 255u : (bytes - sent));
+    if (!bitbangBuffer((uint16_t)sent, grb + sent, chunk)) return false;
+    sent += chunk;
+  }
+  return bitbangExecute(MODULE_BITBANG_PROFILE_NEOPIXEL);
+}
+
+// Expansion-pin control: the mode/control command pair depends on the pin,
+// so an unknown pin has no command to send.
+bool I2CmicroSD::setPinMode(uint8_t pin, uint8_t mode) {
+  uint8_t cmd;
+  switch (pin) {
+    case MODULE_PIN_PA5: cmd = MODULE_CMD_PA5_SET_MODE; break;
+    case MODULE_PIN_PB2: cmd = MODULE_CMD_PB2_SET_MODE; break;
+    case MODULE_PIN_PB3: cmd = MODULE_CMD_PB3_SET_MODE; break;
+    default:
+      _lastError = MODULE_INVALID;
+      return false;
+  }
+  g_shared[0] = mode;
+  return sendCmd(cmd, g_shared, 1, true) == 0;
+}
+
+bool I2CmicroSD::writePin(uint8_t pin, uint8_t value) {
+  uint8_t cmd;
+  switch (pin) {
+    case MODULE_PIN_PA5: cmd = MODULE_CMD_PA5_CONTROL; break;
+    case MODULE_PIN_PB2: cmd = MODULE_CMD_PB2_CONTROL; break;
+    case MODULE_PIN_PB3: cmd = MODULE_CMD_PB3_CONTROL; break;
+    default:
+      _lastError = MODULE_INVALID;
+      return false;
+  }
+  g_shared[0] = value;
+  return sendCmd(cmd, g_shared, 1, true) == 0;
+}
+
 bool I2CmicroSD::openAppend(const char *path) {
   if (!validPath(path)) return false;
   // Legacy append 0x04 (MUST-have, all tiers): no module OPEN is issued now;
   // each fileWrite() is a separate atomic APPEND transaction (0x01 + 0x04 +
-  // payload, worker opens+appends+closes). Mirrors harness APPEND_FILE.
+  // payload, worker opens+appends+closes).
   size_t i = 0;
   while (path[i] != '\0' && i + 1 < sizeof(_appendPath)) {
     _appendPath[i] = path[i];
@@ -783,8 +893,8 @@ bool I2CmicroSD::openRead(const char *path) {
   return false;
 }
 
-// Flow-paced push (PACE_FLOW verbatim): only when rxFree >= len, poll 2 ms
-// while waiting, 0 blind sleeps. Harness: 400 attempts, 1 ms NACK retry.
+// Flow-paced push: only when rxFree >= len, poll 2 ms
+// while waiting, 0 blind sleeps. 400 attempts, 1 ms NACK retry.
 bool I2CmicroSD::pushWriteBlock(const uint8_t *data, size_t len) {
   uint16_t maxAttempts = (_sclHz != 0 && _sclHz < 50000UL) ? 1200 : 400;
   for (uint16_t attempt = 0; attempt < maxAttempts; attempt++) {
@@ -845,7 +955,7 @@ size_t I2CmicroSD::write(const uint8_t *buf, size_t len) {
   return off;
 }
 
-// Drain loop (harness verbatim): STATUS -> txAvail -> repeated-START drain.
+// Drain loop: STATUS -> txAvail -> repeated-START drain.
 // Ends on requested length, COMPLETE (EOF), or ERROR.
 size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
   if (!buf || len == 0 || !_fileOpen) {

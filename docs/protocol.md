@@ -5,7 +5,7 @@
 - `STATUS (0x20)` returns a fixed **12-byte frame** from RAM: `rev | state | opDone | error | rxFree(2 LE) | txAvail(2 LE) | result(4 LE)`.
 - **ACK ≠ committed.** A `WRITE` accept (ACK) means "copied to RAM", never "on the card". Every op is tracked by `opDone` (a per-op sequence number the master captures *before* submitting, then polls until it advances). Write commit progress is `STATUS.result` (total bytes committed this boot); the library waits for `result >= base + written` before `close()` returns success.
 - **Legacy queries use the latch.** `FILE_SIZE`/`FILE_EXISTS`/`IS_DIRECTORY` (and their library wrappers) read `STATUS.result` *after* the op completes (sticky until the next op — v18.7.3). `osRead`-style sizing (`READ_FILE`) reads size first, then drains exactly that many bytes.
-- **Abrupt recovery.** After **5 s** of total bus silence the module idle-flushes + closes (FAT clean, card not busy) and advances `opDone` while the master is gone. The library gates its `CLOSE_FLUSH` barrier on a **>4 s** activity gap, so the first wait after a crash is never mis-tracked (see harness `aabrupt`, example `AbruptRecovery`).
+- **Abrupt recovery.** After **5 s** of total bus silence the module idle-flushes + closes (FAT clean, card not busy) and advances `opDone` while the master is gone. The library gates its `CLOSE_FLUSH` barrier on a **>4 s** activity gap, so the first wait after a crash is never mis-tracked (see example `AbruptRecovery`).
 
 ## Directory listing stream (v18.7.6)
 
@@ -14,7 +14,7 @@
 
 ## Timeouts vs. clock
 
-`timeoutScaled = base × 100000 / sclHz`, but **never below `base`** (harness waits fixed 15 s at every speed — worker time doesn't track the I2C clock). Ops below **50 kHz Sm** need extended timeouts (≥2× the formula) or they falsely time out. Cap 120 s. (`Sm 50 kHz ≈ 3.4 KB/s`, `10 kHz ≈ 0.7 KB/s`.)
+`timeoutScaled = base × 100000 / sclHz`, but **never below `base`** (the host waits a fixed 15 s at every speed — worker time doesn't track the I2C clock). Ops below **50 kHz Sm** need extended timeouts (≥2× the formula) or they falsely time out. Cap 120 s. (`Sm 50 kHz ≈ 3.4 KB/s`, `10 kHz ≈ 0.7 KB/s`.)
 
 Per NXP UM10204, Standard-mode is **0 Hz up to 100 kHz** and I2C uses static logic, so the clock may run at arbitrarily low speeds with no data loss. Full spec: NXP UM10204 (local `Documents-v17/UM10204.pdf`). Public docs call ≤100 kHz `Sm (≤100 kHz)` — never "Low-Speed".
 

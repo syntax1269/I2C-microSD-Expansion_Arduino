@@ -20,7 +20,7 @@
 //
 // FRAMEWORK HEAP HONESTY
 // ----------------------
-// The *library* is still zero-heap (§4: fixed char[], no malloc/new/String).
+// The *library* is still zero-heap (fixed char[], no malloc/new/String).
 // ESPAsyncWebServer itself is header-heavy + String-based internally —
 // request bodies, filenames, URLs, and every send() allocate. This sketch
 // copies every framework String into a fixed char[] immediately and lets

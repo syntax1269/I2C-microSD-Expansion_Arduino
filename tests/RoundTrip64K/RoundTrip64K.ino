@@ -1,5 +1,5 @@
 // RoundTrip64K.ino — M1 gate: 64 KB deterministic round-trip, CRC32 must equal D660AF09.
-// Image: b[i] = (i*7+3)&0xFF (harness afulltest). Streamed in 64 B chunks (no 64 KB buffer).
+// Image: b[i] = (i*7+3)&0xFF (reference pattern). Streamed in 64 B chunks (no 64 KB buffer).
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 

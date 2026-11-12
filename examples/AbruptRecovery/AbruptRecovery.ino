@@ -48,7 +48,7 @@ void setup() {
 
   // Phase 1: partial WRITE (1 KB of 4 KB), then total silence.
   // Use a boot-unique name so leftover state from a prior aborted run can't
-  // shadow the write (harness does the same with millis ids).
+  // shadow the write (the host does the same with millis ids).
   char exPath[32];
   snprintf(exPath, sizeof(exPath), "AbruptEx_%lu.BIN", (unsigned long)((millis() / 1000) % 10000));
   char ex2Path[32];

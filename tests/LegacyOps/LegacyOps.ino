@@ -55,7 +55,7 @@ void setup() {
   bool okMk = module.mkdir(dirC);
   {
     char b[64];
-    // Harness tolerance: mkdir on an existing dir reports ERR_CARD but the
+    // Tolerance: mkdir on an existing dir reports ERR_CARD but the
     // dir is usable (leftover from a prior aborted run). Pass if it exists.
     bool mkOk = okMk || module.isDirectory(dirC);
     snprintf(b, sizeof(b), "MAKE_DIR %s -> %s err=%d", dirC, mkOk ? "OK" : "FAIL", (int)module.lastError());

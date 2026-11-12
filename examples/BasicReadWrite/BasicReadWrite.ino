@@ -1,5 +1,5 @@
 // BasicReadWrite.ino — M3 example: 64 KB flow-paced round-trip + CRC32.
-// Proves the async engine end-to-end (harness afulltest, hash D660AF09).
+// Proves the async engine end-to-end (hash D660AF09).
 // Pattern matches the bench oracle: b[i] = (i*7+3)&0xFF, CRC32 IEEE-754.
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>

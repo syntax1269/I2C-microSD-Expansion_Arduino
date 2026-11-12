@@ -12,7 +12,7 @@
 // writing a new sketch. Each GUI panel shows the exact C++ call that the
 // button triggers, so copying it into a sketch is one paste.
 //
-// ZERO-HEAP / LIBRARY RULES (§4) — also followed in this sketch
+// ZERO-HEAP / LIBRARY RULES — also followed in this sketch
 // --------------------------------------------------------------
 //   * All paths/buffers are fixed `char[]` (260 B path, 128 B network chunk,
 //     4 KB HTML page); `snprintf` is the only formatter used.
@@ -25,7 +25,7 @@
 //     fixed buffers inside the copy loop and drops the temporary, so no
 //     `String`/vector is ever stored in our code.
 //   * I2C never blocks the Wi-Fi task indefinitely: every module call is one
-//     flow-paced transaction with a clock-scaled timeout (§3.3).
+//     flow-paced transaction with a clock-scaled timeout.
 //
 // HOW TO READ THIS FILE (for the next person)
 // -------------------------------------------

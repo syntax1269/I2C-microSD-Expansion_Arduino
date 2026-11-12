@@ -6,7 +6,7 @@
 - Round-trips 5 files (streamed 64 B chunks, verify on the fly)
 - `listDir` on the deepest dir → expects `count=5`
 
-Prints one line per file + `PASS (5/5 + list)`. Mirrors harness `alntest` (5/5 + 3/3).
+Prints one line per file + `PASS (5/5 + list)` (5/5 + 3/3).
 
 
 
