@@ -992,6 +992,13 @@ size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
       size_t want = st.txAvail;
       size_t remain = len - got;
       if (want > remain) want = remain;
+      // v18.8.21 protocol: STATUS txAvail now reports the total staged in both
+      // ping-pong buffers (up to 256), not just the oldest (up to 128). This
+      // reference drain keeps 128-byte chunks so it stays safe on hosts with a
+      // default-size Wire receive buffer (requestFrom() clamps to bufferSize
+      // and would fail on a 256-byte ask). A host that enlarges its buffer can
+      // drain 256 per command for the throughput win.
+      if (want > 128) want = 128;
 #if defined(__AVR__) && !defined(Tinyi2cStorage)
       // AVR receive buffer is 32 bytes. One CMD_READ drains one 32-B
       // transaction; a STOP after 32 bytes discards the rest of the
