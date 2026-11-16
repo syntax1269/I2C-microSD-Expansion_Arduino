@@ -7,6 +7,11 @@ storage on a micro-SD card — create, append, list, and stream files — withou
 running a FAT stack, SPI driver, or level shifter on your host. The module
 owns the card; your sketch speaks plain I²C.
 
+The same board also exposes three spare expansion pins (PA5, PB2, PB3) for
+digital output, PWM and one ADC input, plus a module-side bit-bang engine that
+drives a WS2812B strip or plays a timed token script with no host involvement
+at all.
+
 ## 1. What it does
 
 | You want… | Without the module | With the module |
@@ -16,6 +21,8 @@ owns the card; your sketch speaks plain I²C.
 | List a directory | FAT directory parsing | `listDir("/")` returns entries |
 | Check card info | Mount volume, read CSD | `cardInfo()` returns capacity + FAT type |
 | Long filenames | LFN support adds code size | Works out of the box (259 char paths) |
+| Drive a WS2812B strip | FastLED/Adafruit + RMT/SPI + extra pins | `showNeoPixels(pin, grb, count)` |
+| Toggle or pulse a spare pin | One more GPIO + a timer | `setPinMode(pin, mode)` / `writePin(pin, v)` |
 
 One file is open at a time (by design). `close()` waits until the data is
 actually committed to the card — no surprises on power-off.
@@ -61,6 +68,12 @@ void loop() {}
 The module answers at I²C address `0x6E` by default. Use `begin(addr, speed)`
 to set a different address or clock (100 kHz / 400 kHz / 1 MHz).
 
+**Module firmware:** the file API needs v18.5.x or newer; the pin and bit-bang
+API (`setPinMode` / `writePin` / `bitbang*` / `showNeoPixels`) needs **v18.5.2**
+or newer, and sending only the buffered frame bytes (so a cleared workspace
+really goes dark) needs **v18.8.0**. Every figure in §8 was measured on
+**v18.8.19** — `version()` reports what the module is running.
+
 ## 3. Install
 
 **Library Manager:** Arduino IDE → Library Manager → search
@@ -85,6 +98,11 @@ Connect your host to the module with just 4 wires:
 - **No external level shifter** — the module handles 3.3 V / 5 V logic.
 - **Pull-ups:** 3.3k fitted on module (disable via underside trace cut if host supplies its own); 3.3k chosen over 4.7k for FM+ (1 MHz) I2C.
 - **Power: 5 V *or* 3.3 V, pick one** — never tie both to the same bus.
+- **Expansion pins:** PA5 (pin 1, also the ADC input), PB2, PB3 — plain digital
+  out via `writePin()`, or a WS2812B data line via `showNeoPixels()`. They are
+  3.3 V logic; a 5 V strip needs a level shifter on its DIN.
+
+Details and the pinout: `docs/wiring.md`.
 
 ## 5. API reference
 
@@ -95,6 +113,10 @@ Probe the module on the I²C bus. Returns `true` when the module responds.
 ```cpp
 if (!module.begin(0x6E, 400000)) { /* handle error */ }
 ```
+
+### `setPollInterval(ms)`
+
+Set the STATUS poll pause used while waiting for an operation (default 10 ms).
 
 ### `openWrite(path)` / `openRead(path)` / `openAppend(path)`
 
@@ -171,13 +193,78 @@ Read module status and card information.
 
 ```cpp
 char ver[16];
-module.version(ver, sizeof(ver));   // e.g. "18.7.6"
+module.version(ver, sizeof(ver));   // e.g. "18.8.19"
 
 uint16_t temp = module.temperatureK();
-uint16_t adc  = module.adcPA5();
+uint16_t adc  = module.adcPA5();    // 0xFFFF when not available
 
 CardInfo info;
 module.cardInfo(&info);   // mounted, FAT type, sectors, free clusters
+```
+
+### `setPinMode(pin, mode)` / `writePin(pin, value)`
+
+Control one of the module's expansion pins: `MODULE_PIN_PA5` (pin 1),
+`MODULE_PIN_PB2` or `MODULE_PIN_PB3`. Mode `0` is digital output; other mode
+values are forwarded to the module unchanged. A mode change queues an EEPROM
+write on the module, so allow ~150 ms before the next command.
+
+```cpp
+module.setPinMode(MODULE_PIN_PB2, 0);
+module.writePin(MODULE_PIN_PB2, 1);
+```
+
+### `showNeoPixels(pin, grb, pixelCount)`
+
+Drive a WS2812B strip from one expansion pin. Pass raw GRB bytes — three per
+pixel, green first — and the module bit-bangs them out with timing derived from
+its measured clock.
+
+```cpp
+uint8_t strip[8 * 3] = {0};
+strip[0] = 0;    // G
+strip[1] = 40;   // R
+strip[2] = 0;    // B
+
+module.setPinMode(MODULE_PIN_PA5, 0);   // required: digital output
+module.bitbangClear();                  // drop any longer earlier frame
+module.showNeoPixels(MODULE_PIN_PA5, strip, 8);
+delay(2 + (8 * 32) / 1000);             // frame is clocked out after the ACK
+```
+
+Three things the library cannot do for you:
+
+1. the pin must already be a digital output;
+2. `bitbangClear()` before a shorter frame — the module sends every buffered
+   byte, so a stale longer frame would light extra pixels;
+3. no I2C traffic until the frame is on the wire (~30 µs/pixel plus the latch
+   reset), or a following command can split the frame and the tail pixels keep
+   their old colour.
+
+Frame limit: the module's workspace is 256 bytes, so a frame is at most
+255 bytes (85 pixels). See `examples/NeoPixelBlit/`.
+
+### `bitbangSetMode(pin)` / `bitbangBuffer(offset, data, len)` / `bitbangExecute(profile)` / `bitbangClear()`
+
+The engine underneath `showNeoPixels`, for custom profiles and scripts.
+`bitbangBuffer()` splits long payloads into bus-sized workspace writes
+(`I2CMICROSD_BITBANG_MAX`: 12 B on TinyWireM, 26 B on AVR `Wire`, 120 B
+elsewhere). Profiles: `MODULE_BITBANG_PROFILE_NEOPIXEL` (0x01) and
+`MODULE_BITBANG_PROFILE_SCRIPT` (0x02). The script profile plays a token
+program on the module itself (SET_HIGH, SET_LOW, DELAY_US, DELAY_MS,
+LOOP_GOTO) with interrupts masked; see `examples/BitBangScript/` and
+`docs/protocol.md`.
+
+```cpp
+static const uint8_t blink[] = {
+  0x01, 0x04, 200,   // SET_HIGH, DELAY_MS 200
+  0x02, 0x04, 200,   // SET_LOW,  DELAY_MS 200
+  0x05, 0x00, 5,     // LOOP_GOTO target 0, five passes
+};
+module.bitbangSetMode(MODULE_PIN_PA5);
+module.bitbangBuffer(0, blink, sizeof(blink));
+module.bitbangExecute(MODULE_BITBANG_PROFILE_SCRIPT);
+delay(2100);         // the module is playing it: keep the bus quiet
 ```
 
 ### `setClockTime(y, mo, d, h, mi, s)` / `reboot()` / `format(mode)`
@@ -192,6 +279,11 @@ Check the last error code or whether a file is currently open.
 if (module.lastError() != MODULE_OK) { /* handle */ }
 if (module.fileOpen()) { module.close(); }
 ```
+
+### `readStatus(status)` / `waitForOpComplete(doneBefore, ms)` / `waitForCommitted(target, ms)`
+
+Low-level transport for advanced use: read the raw 12-byte STATUS frame, or
+wait on the module's `opDone` counter / committed byte total yourself.
 
 ### C-style file API
 
@@ -209,6 +301,12 @@ fileClose(f);
 | **`I2CSDMODULE_MINIMAL`** | `-DI2CSDMODULE_MINIMAL` | Core I/O + exists/fileSize/isDirectory only. 16 B chunks, 31 char paths. Ideal for 328P (Nano/Uno). |
 | **`Tinyi2cStorage`** | `#define Tinyi2cStorage` | ATtiny85/84: 8.3-only filenames, 16 B chunks, culled surface. Uses TinyWireM. |
 
+The pin and bit-bang API (`setPinMode`, `writePin`, `bitbang*`,
+`showNeoPixels`) is compiled in every flavor. Only the payload per workspace
+write changes with the host's I²C buffer, via `I2CMICROSD_BITBANG_MAX`
+(12 B TinyWireM / 26 B AVR `Wire` / 120 B elsewhere); the library splits a
+long frame or script across as many writes as needed.
+
 ## 7. Error codes
 
 | Code | Meaning |
@@ -223,7 +321,213 @@ fileClose(f);
 | `MODULE_OVERFLOW` | module buffers full |
 | `MODULE_TIMEOUT` | Operation timed out |
 
-## 8. Examples
+## 8. Performance (measured)
+
+Measured with `Scripts/bench_test-v3.py` (JSON `schema_version` 4 (v4 adds `pacing_probe`)) against
+module firmware v18.8.19: ATtiny3224 at 20 MHz (fuse `OSCCFG=0x7E`), ESP32 host
+driving the raw bench protocol (no Wi-Fi stack in the path). Rates are KiB/s
+over the whole operation, with the written data read back and compared byte for
+byte.
+
+### What decides the rate: the negotiated card SPI clock
+
+Ten cards, 2008-2023, 241 MiB - 119 GiB, one 20-test run each
+
+(`bench-test-20261116-*`), 256 KB at 1 MHz I2C, KiB/s:
+
+| Negotiated card SPI | Cards | Write / read (KB/s) |
+
+|---|---|---|
+
+| **10 MHz** | 8 of 10 - 241 MiB (2008) to 119 GiB (2020), FAT16/SD2 and FAT32/SDHC | **30.4 - 33.2 / 30.4 - 30.7** |
+
+| **1 MHz** | 2 of 10 - both FAT16/SD2, 1876 MiB | **17.8 - 17.9 / 18.3** |
+
+| Card | Made | FS / class | Capacity | Card SPI | Write / read |
+
+|---|---|---|---|---|---|
+
+| SU256 | 10/2008 | FAT16 / SD2 | 241 MiB | 10 MHz | 30.9 / 30.7 |
+
+| SU01G | 5/2009 | FAT16 / SD2 | 968 MiB | 10 MHz | 32.9 / 30.7 |
+
+| SD02G | 10/2010 | FAT16 / SD2 | 1876 MiB | **1 MHz** | 17.9 / 18.3 |
+
+| SD02G | 10/2010 | FAT16 / SD2 | 1876 MiB | **1 MHz** | 17.8 / 18.3 |
+
+| SU02G | 1/2011 | FAT16 / SD2 | 1886 MiB | 10 MHz | 33.0 / 30.6 |
+
+| (no product string) | 9/2020 | FAT32 / SDHC | 3810 MiB | 10 MHz | 33.2 / 30.7 |
+
+| SD16G | 4/2022 | FAT32 / SDHC | 7454 MiB | 10 MHz | 33.1 / 30.4 |
+
+| SD16G | 3/2023 | FAT32 / SDHC | 15270 MiB | 10 MHz | 33.2 / 30.7 |
+
+| SR128 | 7/2020 | FAT32 / SDHC | 121942 MiB | 10 MHz | 32.7 / 30.5 |
+
+| SD16G | 3/2021 | FAT32 / SDHC | 29818 MiB | 10 MHz | 33.1 / 30.7 |
+
+- **Capacity and FAT type are not the axis.** A 241 MiB 2008 card and a 119 GiB
+
+  2020 card land within 2 % of each other, and three FAT16/SD2 cards reach
+
+  31-33 KB/s because they negotiated a 10 MHz card clock.
+
+- **This retires the earlier "FAT16/SD2 caps near 18 KB/s" claim.** It came from
+
+  two cards that had negotiated 1 MHz card SPI: the class was the correlate, the
+
+  clock was the cause. Read the negotiated `sck` from `CARD_INFO` first.
+
+- **Card-side failures are the card's, not the firmware's.** FORMAT failed on 4
+
+  of 10 cards (`err=3` card error on two, `err=-1` test-budget timeout on two),
+
+  while every speed, integrity, filesystem and recovery test passed on every
+
+  card that mounted.
+
+### Throughput per card and tier (write / read KB/s)
+
+| Card | 100 kHz | 400 kHz | 1 MHz |
+
+|---|---|---|---|
+
+| SU256 241 MiB | 7.7 / 8.2 | 21.0 / 21.0 | 30.9 / 30.7 |
+
+| SU01G 968 MiB | 7.7 / 8.2 | 21.4 / 21.0 | 32.9 / 30.7 |
+
+| SD02G 1876 MiB | 6.7 / 8.1 | 13.9 / 14.2 | 17.9 / 18.3 |
+
+| SD02G 1876 MiB | 6.8 / 8.1 | 14.0 / 14.2 | 17.8 / 18.3 |
+
+| SU02G 1886 MiB | 7.7 / 8.2 | 21.0 / 21.0 | 33.0 / 30.6 |
+
+| (no product string) 3810 MiB | 7.7 / 8.2 | 21.4 / 21.0 | 33.2 / 30.7 |
+
+| SD16G 7454 MiB | 7.7 / 8.2 | 21.3 / 21.0 | 33.1 / 30.4 |
+
+| SD16G 15270 MiB | 7.7 / 8.2 | 21.2 / 21.0 | 33.2 / 30.7 |
+
+| SR128 121942 MiB | 7.6 / 8.2 | 21.2 / 21.0 | 32.7 / 30.5 |
+
+| SD16G 29818 MiB | 7.7 / 8.2 | 21.4 / 21.0 | 33.1 / 30.7 |
+
+At 10 MHz card SPI the 1 MHz tier is ~55 % faster than 400 kHz, so a fast bus
+
+keeps paying; at 1 MHz card SPI the 400 kHz -> 1 MHz step adds only 29 %, and the
+
+card is the limit rather than the bus.
+
+### Write pacing (the best mode is chosen up front)
+
+`apacetest` A/B-tests the four strategies on the card in the fixture (128 KB,
+
+64 B chunks); from firmware v18.8.19 it also applies its winner, and the bench
+
+runner sends a 128 KB probe before the first throughput test:
+
+| Card | Best mode | Best rate (KB/s) | `fixed50` | `flow` (old path) |
+
+|---|---|---|---|---|
+
+| SU256 241 MiB | `adapt` | 38.39 | 20.83 | 31.25 |
+
+| SU01G 968 MiB | `fixed5` | 42.98 | 38.46 | 33.12 |
+
+| SD02G 1876 MiB | `fixed5` | 18.05 | 7.96 | 17.60 |
+
+| SD02G 1876 MiB | `fixed5` | 18.08 | 7.96 | 18.01 |
+
+| SU02G 1886 MiB | `adapt` | 42.75 | 38.46 | 31.50 |
+
+| (no product string) 3810 MiB | `adapt` | 43.18 | 38.51 | 33.39 |
+
+| SD16G 7454 MiB | `fixed5` | 43.11 | 38.51 | 33.31 |
+
+| SD16G 15270 MiB | `adapt` | 43.18 | 38.51 | 33.38 |
+
+| SR128 121942 MiB | `fixed5` | 42.40 | 38.28 | 32.90 |
+
+| SD16G 29818 MiB | `adapt` | 43.16 | 38.50 | 33.27 |
+
+- `adapt` and `fixed5` are within 0.5 % of each other on every 10 MHz-SPI card;
+  on the two 1 MHz-SPI cards `fixed5` wins and `fixed50` **halves** the rate.
+- The old polled `flow` path the library uses is the slowest mode on 8 of 10
+  cards (77-81 % of best) and only competitive on the slow cards.
+- **Measured on the bench:** with the probe applied, the 15270 MiB SD16G card
+writes a 256 KB file at **43.1 KB/s** instead of 33.2 (+30 %), reads unchanged
+at 30.7, and holds 43.1 / 43.2 / 43.2 / 43.2 KB/s at 512 KB / 1 MB / 2 MB /
+3 MB. The write band in the card table above is a floor, not a ceiling.
+
+### Read drains (v18.8.21, drain both TX buffers per command)
+
+The module has two staggered 128 B TX buffers (128 B behind each other), so a
+256 KB file has **1024 drains** — exactly two 128 B hops each — which is half
+the v18.8.20 count (2048) at 256 B/drain. The read drain is still the slow,
+STATUS-poll-bound part of a bulk read, so draining more per command cuts the
+polling and latency in half.
+
+`read(buf, len)` is the only read entry point: it does an uninterrupted drain
+loop and returns once it has `len` bytes, hits EOF (COMPLETE), or errors. It
+drains up to the configured chunk bytes per command, so it internally loops
+fewer times at 256 than at 128.
+
+To take advantage, call `setReadChunkBytes(256)` after enlarging the receive
+buffer. By default the read chunk is 128 — the safe `Wire` receive-buffer size
+on the Arduino side of the I2C bus (requestFrom clamps to bufferSize, default
+128), which cannot grow; `setReadChunkBytes(256)` after
+`Wire.setBufferSize(256)` enables the full drain at 256 B per command:
+
+  - Read once, ask for up to `sizeof(buf)`; `read()` drains up to 256 of it per
+    command when the chunk is 256 (fewer, longer drains instead of many short
+    ones at 128).
+  - `Wire.setBufferSize(256)` on ESP32 is required for a 256 B
+    `requestFrom` to succeed — otherwise it returns 0 and `read()` retries the
+    drain once at 128 instead of stalling.
+
+Without `setReadChunkBytes(256)` (and `Wire.setBufferSize(256)` on ESP32) the
+download stays at the default 128-byte chunk — still correct, just twice the
+drains and about twice the STATUS polling.
+
+### Per-size grid (SD16G 7454 MiB, 10 MHz card SPI)
+
+| File | 100 kHz write / read | 400 kHz write / read | 1 MHz write / read |
+|---|---|---|---|
+| 256 B | 1.9 / 5.8 | 11.9 / 10.9 | 14.7 / 13.2 |
+| 2 KB | 7.3 / 7.8 | 18.2 / 18.9 | 25.0 / 26.3 |
+| 10 KB | 7.6 / 8.1 | 20.6 / 20.5 | 31.1 / 29.8 |
+| 256 KB | 7.7 / 8.2 | 21.4 / 21.0 | **33.1 / 30.4** |
+
+- **Peak sustained: 33.1 KB/s write, 30.4 KB/s read**, flat from 256 KB to
+  3 MB — no degradation over a 3 MB round trip (193.9 s). A 256 KB file at
+  1 MHz takes 7.7 s to write, 8.4 s to read, 16.2 s for the round trip.
+- **Scaling:** 100 kHz → 1 MHz is ×4.30 on write and ×3.71 on read; 400 kHz →
+  1 MHz still adds ~55 % write and ~45 % read. With a card that can keep up,
+  the fast tiers pay off — unlike a slow card, which flattens the curve (see
+  the card note below).
+- **The bus is still the spare capacity at 1 MHz:** measured I²C bit-rate
+  utilisation is 27.1 % for a 256 KB transfer (43.8 % at 400 kHz, 62.9 % at
+  100 kHz). Draining staged read bytes is ~95 % of a bulk read; pushing write
+  chunks is ~11.5 %.
+- **Write pacing is now selected, not assumed:** the bench probes the four
+  modes on the card up front and applies the winner (`gPaceMode`), then runs the
+  throughput tests in it. On 10 MHz-SPI cards `adapt` and `fixed5` tie within
+  0.5 % (42.4-43.2 KB/s on 128 KB); the polled `flow` path is 23 % behind them
+  and `fixed50` halves the rate on the two 1 MHz-SPI cards. The library's own
+  flow control is unchanged - this is measured headroom, not a library change.
+- **Check the negotiated card SPI clock first.** `CARD_INFO` reports FAT type,
+  card class and the negotiated card SPI clock; of the three, the clock is what
+  moves the rate: eight cards across FAT16/SD2 and FAT32/SDHC reach 31-33 KB/s at
+  10 MHz card SPI, while the two cards that negotiated 1 MHz card SPI sit at
+  17.9/18.3 KB/s. Capacity from 241 MiB to 119 GiB changes nothing.
+- **Small transfers are latency-bound:** a 256 B round trip is 36 ms at 1 MHz,
+  44 ms at 400 kHz, 177 ms at 100 kHz.
+
+Full grid, per-tier times, pacing detail and the JSON field map:
+`docs/metrics.md`.
+
+## 9. Examples
 
 The library includes ready-to-run examples:
 
@@ -233,6 +537,8 @@ The library includes ready-to-run examples:
 | `FileSizeCheck` | Query file size, sized read |
 | `LongFileName` | Long filenames, nested directories |
 | `AbruptRecovery` | Survive mid-write power loss |
+| `NeoPixelBlit` | WS2812B strip over the bit-bang engine |
+| `BitBangScript` | Token scripts for timed pin edges |
 | `WebSDModule` | ESP32 Wi-Fi file explorer (sync) |
 | `WebSDModuleAsync` | ESP32 Wi-Fi file explorer (async) |
 | `WebSDModuleEsp8266` | ESP8266 slim web test |
@@ -242,7 +548,7 @@ The library includes ready-to-run examples:
 Each example folder contains a `.ino` sketch and a `README.md` with run
 instructions.
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
@@ -251,10 +557,9 @@ instructions.
 | `lastError() == MODULE_TIMEOUT` | Bus too slow for the operation | Lower speed to 100/400 kHz, or increase timeout |
 | `MODULE_OVERFLOW` | Writes faster than the module can commit | Slow down; the library flow-paces automatically |
 | Card not mounted | exFAT card, or card not formatted | Reformat to FAT16/FAT32 on a PC |
+| Strip stays dark | Pin not a digital output, or wrong data pin | `setPinMode(pin, 0)` first; check the strip's DIN is on that pin |
+| Last pixels show an old colour | A command reached the module mid-frame | Wait a frame time after `showNeoPixels()` before the next I²C call |
 
-## 10. License
+## 11. License
 
 MIT. Not affiliated with the SD Association.
-
-
-
