@@ -6,7 +6,7 @@
 
 ```cpp
 #include <I2C_microSD_Expansion.h>
-// module.begin(0x6E, 400000)  — change the second arg for 100 kHz / 1 MHz
+// microSDexp.begin(0x6E, 400000)  — change the second arg for 100 kHz / 1 MHz
 ```
 
 Prints `wrote 65536 B in Nms` then `hash=D660AF09` + `PASS`.

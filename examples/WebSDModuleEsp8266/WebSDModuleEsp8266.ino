@@ -8,7 +8,7 @@
 #include <Wire.h>
 #include <I2C_microSD_Expansion.h>
 
-#define MODULE_ADDR 0x6E
+#define MICROSDEXP_ADDR 0x6E
 #define SSID_TEXT "Cybus Industries Network"
 #define PASS_TEXT "CyB3Rm3n"
 #define MAX_PATH 260
@@ -23,7 +23,7 @@
 #define I2C_IDLE_HZ 1000000
 #define I2C_UPLOAD_HZ 400000
 
-static I2CmicroSD g_module;
+static I2CmicroSD g_microSDexp;
 static ESP8266WebServer g_server(80);
 static File *g_upload = nullptr;
 static bool g_upload_ok = false;
@@ -74,10 +74,10 @@ static const char *mimeOf(const char *p) {
 }
 
 static void serveFile(const char *path, bool download) {
-  if (!g_module.exists(path)) { g_server.send(404, "text/html", "Not found"); return; }
+  if (!g_microSDexp.exists(path)) { g_server.send(404, "text/html", "Not found"); return; }
   const char *mime = download ? "application/octet-stream" : mimeOf(path);
-  uint32_t sz = g_module.fileSize(path);
-  File *f = openFile(&g_module, path, "r");
+  uint32_t sz = g_microSDexp.fileSize(path);
+  File *f = openFile(&g_microSDexp, path, "r");
   if (!f) { g_server.send(500, "text/plain", "open failed"); return; }
   g_server.setContentLength((size_t)-1);
   g_server.send(200, mime, "");
@@ -97,7 +97,7 @@ static void serveFile(const char *path, bool download) {
 }
 
 static void handleRoot() {
-  char v[24]; g_module.version(v, sizeof(v));
+  char v[24]; g_microSDexp.version(v, sizeof(v));
   g_server.setContentLength((size_t)-1);
   g_server.send(200, "text/html", "");
   g_server.sendContent("<!DOCTYPE html><html><head><title>module Esp8266</title></head><body>");
@@ -109,7 +109,7 @@ static void handleRoot() {
   g_server.sendContent("<form method='POST' action='/upload' enctype='multipart/form-data'><div class=drop id=dropUpload><input type='file' name='file' id=fileInput> <button type='submit'>Upload to /</button></div></form>");
   g_server.sendContent("<p>Curl: speed test via /upload and /download</p>");
   // table root listing streamed
-  uint8_t count = g_module.listDir("/", g_entries, MAX_ENTRIES);
+  uint8_t count = g_microSDexp.listDir("/", g_entries, MAX_ENTRIES);
   char table[512];
   snprintf(table, sizeof(table), "<table border=1><tr><th>Type</th><th>Name</th><th>Size</th></tr>");
   g_server.sendContent(table);
@@ -135,7 +135,7 @@ static void handleList() {
   g_server.sendContent(b);
   char parent[MAX_PATH]; dirOf(dir, parent, sizeof(parent));
   if (!(dir[0] == '/' && dir[1] == '\0')) { snprintf(b, sizeof(b), "<p><a href='/listSDCard?DIR=%s'>Up</a></p>", parent); g_server.sendContent(b); }
-  uint8_t total = g_module.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t total = g_microSDexp.listDir(dir, g_entries, MAX_ENTRIES);
   g_server.sendContent("<table border=1><tr><th>Type</th><th>Del</th><th>Name</th><th>Size</th></tr>");
   for (uint8_t i = 0; i < total; i++) {
     char entry[MAX_PATH]; joinPath(dir, g_entries[i].name, entry, sizeof(entry));
@@ -157,16 +157,16 @@ static void handleDelete() {
   if (g_server.method() != HTTP_POST) { g_server.send(405, "text/plain", "Method Not Allowed"); return; }
   static char path[MAX_PATH]; copyArg("file", path, sizeof(path));
   if (path[0] == '\0') { g_server.send(400, "text/plain", "Missing file"); return; }
-  if (g_module.remove(path)) { static char parent[MAX_PATH]; dirOf(path, parent, sizeof(parent)); static char loc[300]; snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", parent); g_server.sendHeader("Location", loc, true); g_server.send(303, "text/plain", ""); }
+  if (g_microSDexp.remove(path)) { static char parent[MAX_PATH]; dirOf(path, parent, sizeof(parent)); static char loc[300]; snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", parent); g_server.sendHeader("Location", loc, true); g_server.send(303, "text/plain", ""); }
   else g_server.send(500, "text/plain", "Failed");
 }
-static void handleMkdir() { static char dir[MAX_PATH]; copyArg("dir", dir, sizeof(dir)); if (dir[0]=='\0') { g_server.send(400,"text/plain","Missing dir"); return; } if (g_module.mkdir(dir)) { static char loc[300]; snprintf(loc,sizeof(loc),"/listSDCard?DIR=%s",dir); g_server.sendHeader("Location",loc,true); g_server.send(303,"text/plain",""); } else g_server.send(500,"text/plain","Failed mkdir"); }
-static void handleRmdir() { static char dir[MAX_PATH]; copyArg("dir", dir, sizeof(dir)); if (dir[0]=='\0') { g_server.send(400,"text/plain","Missing dir"); return; } if (g_module.rmdir(dir)) { static char parent[MAX_PATH]; dirOf(dir,parent,sizeof(parent)); static char loc[300]; snprintf(loc,sizeof(loc),"/listSDCard?DIR=%s",parent); g_server.sendHeader("Location",loc,true); g_server.send(303,"text/plain",""); } else g_server.send(500,"text/plain","Failed rmdir"); }
+static void handleMkdir() { static char dir[MAX_PATH]; copyArg("dir", dir, sizeof(dir)); if (dir[0]=='\0') { g_server.send(400,"text/plain","Missing dir"); return; } if (g_microSDexp.mkdir(dir)) { static char loc[300]; snprintf(loc,sizeof(loc),"/listSDCard?DIR=%s",dir); g_server.sendHeader("Location",loc,true); g_server.send(303,"text/plain",""); } else g_server.send(500,"text/plain","Failed mkdir"); }
+static void handleRmdir() { static char dir[MAX_PATH]; copyArg("dir", dir, sizeof(dir)); if (dir[0]=='\0') { g_server.send(400,"text/plain","Missing dir"); return; } if (g_microSDexp.rmdir(dir)) { static char parent[MAX_PATH]; dirOf(dir,parent,sizeof(parent)); static char loc[300]; snprintf(loc,sizeof(loc),"/listSDCard?DIR=%s",parent); g_server.sendHeader("Location",loc,true); g_server.send(303,"text/plain",""); } else g_server.send(500,"text/plain","Failed rmdir"); }
 static void handleAppend() {
   static char path[MAX_PATH]; copyArg("file", path, sizeof(path));
   static char text[256]; copyArg("text", text, sizeof(text));
   if (path[0]=='\0') { g_server.send(400,"text/plain","Missing file"); return; }
-  File *a = openFile(&g_module, path, "a");
+  File *a = openFile(&g_microSDexp, path, "a");
   if (!a) { g_server.send(500,"text/plain","append open failed"); return; }
   size_t want = 0; while (text[want]!='\0' && want<sizeof(text)) want++;
   size_t got = fileWrite(a,(const uint8_t*)text,want); bool ok = fileClose(a) && got==want;
@@ -177,14 +177,14 @@ static void handleUploadPiece() {
   if (up.status == UPLOAD_FILE_START) {
     // Drop to absolute-stable 400 kHz for bulk multipart upload (lowest-
     // wins bus rule); restored in handleUploadPost.
-    g_module.begin(MODULE_ADDR, I2C_UPLOAD_HZ);
+    g_microSDexp.begin(MICROSDEXP_ADDR, I2C_UPLOAD_HZ);
     char dest[MAX_PATH]; if (g_server.hasArg("dest")) copyArg("dest",dest,sizeof(dest)); else { dest[0]='/'; dest[1]='\0'; }
     (void)dest; // root only in this twin; dest respected by list form via hidden but startup uses /
     char base[MAX_PATH]; baseOf(up.filename.c_str(), base, sizeof(base));
     if (base[0]=='\0') { base[0]='u'; base[1]='.'; base[2]='b'; base[3]='i'; base[4]='n'; base[5]='\0'; }
     static char target[MAX_PATH]; joinPath(dest, base, target, sizeof(target));
     Serial.printf("upload -> %s\n", target);
-    g_upload = openFile(&g_module, target, "w"); g_upload_ok = (g_upload!=nullptr); g_upload_bytes=0;
+    g_upload = openFile(&g_microSDexp, target, "w"); g_upload_ok = (g_upload!=nullptr); g_upload_bytes=0;
   } else if (up.status == UPLOAD_FILE_WRITE) {
     if (g_upload && g_upload_ok) { if (fileWrite(g_upload, up.buf, up.currentSize)!=up.currentSize) g_upload_ok=false; else g_upload_bytes+=up.currentSize; }
   } else if (up.status == UPLOAD_FILE_END) {
@@ -192,20 +192,20 @@ static void handleUploadPiece() {
     Serial.printf("upload end %lu %s\n",(unsigned long)g_upload_bytes,g_upload_ok?"OK":"FAIL");
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     Serial.println("upload aborted"); if (g_upload) { fileClose(g_upload); g_upload=nullptr; } g_upload_ok=false;
-    g_module.begin(MODULE_ADDR, I2C_IDLE_HZ);
+    g_microSDexp.begin(MICROSDEXP_ADDR, I2C_IDLE_HZ);
   }
 }
-static void handleUploadPost() { char msg[32]; snprintf(msg,sizeof(msg),"%s %lu",g_upload_ok?"OK":"FAIL",(unsigned long)g_upload_bytes); g_module.begin(MODULE_ADDR, I2C_IDLE_HZ); g_server.send(g_upload_ok?200:500,"text/plain",msg); }
+static void handleUploadPost() { char msg[32]; snprintf(msg,sizeof(msg),"%s %lu",g_upload_ok?"OK":"FAIL",(unsigned long)g_upload_bytes); g_microSDexp.begin(MICROSDEXP_ADDR, I2C_IDLE_HZ); g_server.send(g_upload_ok?200:500,"text/plain",msg); }
 static void handleDownload() { static char path[MAX_PATH]; if (g_server.hasArg("file")) copyArg("file",path,sizeof(path)); else copyUri(path,sizeof(path)); if (path[0]=='\0') { g_server.send(400,"text/plain","Missing file"); return; } bool dl = g_server.hasArg("download"); serveFile(path,dl); }
-static void handleNotFound() { static char uri[MAX_PATH]; copyUri(uri,sizeof(uri)); if (g_module.exists(uri)) { serveFile(uri,false); return; } char row[512]; snprintf(row,sizeof(row),"Not found: %s\nMethod: %s\nArgs: %d",uri,g_server.method()==HTTP_GET?"GET":"POST",(int)g_server.args()); g_server.send(404,"text/html",row); }
+static void handleNotFound() { static char uri[MAX_PATH]; copyUri(uri,sizeof(uri)); if (g_microSDexp.exists(uri)) { serveFile(uri,false); return; } char row[512]; snprintf(row,sizeof(row),"Not found: %s\nMethod: %s\nArgs: %d",uri,g_server.method()==HTTP_GET?"GET":"POST",(int)g_server.args()); g_server.send(404,"text/html",row); }
 
-static void handleApiStatus() { StatusFrame st; if (!g_module.readStatus(st)) { g_server.send(503,"application/json","{\"error\":\"no-module\"}"); return; } static char b[256]; snprintf(b,sizeof(b),"{\"rev\":%u,\"state\":%u,\"opDone\":%u,\"error\":%u,\"rxFree\":%u,\"txAvail\":%u,\"result\":%lu}",(unsigned)st.rev,(unsigned)st.state,(unsigned)st.opDone,(unsigned)st.error,(unsigned)st.rxFree,(unsigned)st.txAvail,(unsigned long)st.result); g_server.send(200,"application/json",b); }
-static void handleApiVersion() { char v[24]; if (g_module.version(v,sizeof(v))==0) { g_server.send(500,"application/json","{\"error\":\"no-module\"}"); return; } char b[64]; snprintf(b,sizeof(b),"{\"version\":\"%s\"}",v); g_server.send(200,"application/json",b); }
-static void handleApiInfo() { CardInfo ci; if (!g_module.cardInfo(&ci)) { g_server.send(500,"application/json","{\"error\":\"no-module\"}"); return; } uint64_t freeBytes=0; uint64_t totalBytes=(uint64_t)ci.sectorCount*512UL; if (ci.clusterCount!=0) freeBytes=(uint64_t)ci.freeClusters*totalBytes/(uint64_t)ci.clusterCount; char b[384]; snprintf(b,sizeof(b),"{\"mounted\":%u,\"fatType\":%u,\"cardType\":%u,\"sectorCount\":%lu,\"freeClusters\":%lu,\"clusterCount\":%lu,\"sckHz\":%lu,\"freeBytes\":%llu,\"totalBytes\":%llu}",(unsigned)ci.mounted,(unsigned)ci.fatType,(unsigned)ci.cardType,(unsigned long)ci.sectorCount,(unsigned long)ci.freeClusters,(unsigned long)ci.clusterCount,(unsigned long)ci.sckHz,(unsigned long long)freeBytes,(unsigned long long)totalBytes); g_server.send(200,"application/json",b); }
-static void handleApiTemp() { uint16_t k=g_module.temperatureK(); char b[64]; snprintf(b,sizeof(b),"{\"kelvin\":%u,\"celsius\":%d}",(unsigned)k,(int)k-273); g_server.send(200,"application/json",b); }
-static void handleApiSize() { char path[MAX_PATH]; copyArg("file",path,sizeof(path)); char b[384]; snprintf(b,sizeof(b),"{\"file\":\"%s\",\"size\":%lu,\"exists\":%d}",path,(unsigned long)g_module.fileSize(path),g_module.exists(path)?1:0); g_server.send(200,"application/json",b); }
-static void handleApiExists() { char path[MAX_PATH]; copyArg("file",path,sizeof(path)); char b[384]; snprintf(b,sizeof(b),"{\"file\":\"%s\",\"exists\":%d,\"isDirectory\":%d}",path,g_module.exists(path)?1:0,g_module.isDirectory(path)?1:0); g_server.send(200,"application/json",b); }
-static void handleApiList() { char dir[MAX_PATH]; if (g_server.hasArg("DIR")) copyArg("DIR",dir,sizeof(dir)); else { dir[0]='/'; dir[1]='\0'; } uint8_t n=g_module.listDir(dir,g_entries,MAX_ENTRIES); static char out[4096]; int m=snprintf(out,sizeof(out),"{\"dir\":\"%s\",\"count\":%u,\"entries\":[",dir,n); if(m<0)m=0; for(uint8_t i=0;i<n;i++){ int k=snprintf(out+m,sizeof(out)-(size_t)m,"%s{\"isDir\":%s,\"name\":\"%s\",\"size\":%lu}",i?",":"",g_entries[i].isDir?"true":"false",g_entries[i].name,(unsigned long)g_entries[i].size); if(k<=0)break; m+=k; if((size_t)m>=sizeof(out))break; } snprintf(out+m,sizeof(out)-(size_t)m,"]}");
+static void handleApiStatus() { StatusFrame st; if (!g_microSDexp.readStatus(st)) { g_server.send(503,"application/json","{\"error\":\"no-module\"}"); return; } static char b[256]; snprintf(b,sizeof(b),"{\"rev\":%u,\"state\":%u,\"opDone\":%u,\"error\":%u,\"rxFree\":%u,\"txAvail\":%u,\"result\":%lu}",(unsigned)st.rev,(unsigned)st.state,(unsigned)st.opDone,(unsigned)st.error,(unsigned)st.rxFree,(unsigned)st.txAvail,(unsigned long)st.result); g_server.send(200,"application/json",b); }
+static void handleApiVersion() { char v[24]; if (g_microSDexp.version(v,sizeof(v))==0) { g_server.send(500,"application/json","{\"error\":\"no-module\"}"); return; } char b[64]; snprintf(b,sizeof(b),"{\"version\":\"%s\"}",v); g_server.send(200,"application/json",b); }
+static void handleApiInfo() { CardInfo ci; if (!g_microSDexp.cardInfo(&ci)) { g_server.send(500,"application/json","{\"error\":\"no-module\"}"); return; } uint64_t freeBytes=0; uint64_t totalBytes=(uint64_t)ci.sectorCount*512UL; if (ci.clusterCount!=0) freeBytes=(uint64_t)ci.freeClusters*totalBytes/(uint64_t)ci.clusterCount; char b[384]; snprintf(b,sizeof(b),"{\"mounted\":%u,\"fatType\":%u,\"cardType\":%u,\"sectorCount\":%lu,\"freeClusters\":%lu,\"clusterCount\":%lu,\"sckHz\":%lu,\"freeBytes\":%llu,\"totalBytes\":%llu}",(unsigned)ci.mounted,(unsigned)ci.fatType,(unsigned)ci.cardType,(unsigned long)ci.sectorCount,(unsigned long)ci.freeClusters,(unsigned long)ci.clusterCount,(unsigned long)ci.sckHz,(unsigned long long)freeBytes,(unsigned long long)totalBytes); g_server.send(200,"application/json",b); }
+static void handleApiTemp() { uint16_t k=g_microSDexp.temperatureK(); char b[64]; snprintf(b,sizeof(b),"{\"kelvin\":%u,\"celsius\":%d}",(unsigned)k,(int)k-273); g_server.send(200,"application/json",b); }
+static void handleApiSize() { char path[MAX_PATH]; copyArg("file",path,sizeof(path)); char b[384]; snprintf(b,sizeof(b),"{\"file\":\"%s\",\"size\":%lu,\"exists\":%d}",path,(unsigned long)g_microSDexp.fileSize(path),g_microSDexp.exists(path)?1:0); g_server.send(200,"application/json",b); }
+static void handleApiExists() { char path[MAX_PATH]; copyArg("file",path,sizeof(path)); char b[384]; snprintf(b,sizeof(b),"{\"file\":\"%s\",\"exists\":%d,\"isDirectory\":%d}",path,g_microSDexp.exists(path)?1:0,g_microSDexp.isDirectory(path)?1:0); g_server.send(200,"application/json",b); }
+static void handleApiList() { char dir[MAX_PATH]; if (g_server.hasArg("DIR")) copyArg("DIR",dir,sizeof(dir)); else { dir[0]='/'; dir[1]='\0'; } uint8_t n=g_microSDexp.listDir(dir,g_entries,MAX_ENTRIES); static char out[4096]; int m=snprintf(out,sizeof(out),"{\"dir\":\"%s\",\"count\":%u,\"entries\":[",dir,n); if(m<0)m=0; for(uint8_t i=0;i<n;i++){ int k=snprintf(out+m,sizeof(out)-(size_t)m,"%s{\"isDir\":%s,\"name\":\"%s\",\"size\":%lu}",i?",":"",g_entries[i].isDir?"true":"false",g_entries[i].name,(unsigned long)g_entries[i].size); if(k<=0)break; m+=k; if((size_t)m>=sizeof(out))break; } snprintf(out+m,sizeof(out)-(size_t)m,"]}");
   g_server.send(200,"application/json",out); }
 
 void setup() {
@@ -216,8 +216,8 @@ void setup() {
   while (WiFi.status()!=WL_CONNECTED && tries<40) { delay(500); Serial.print("."); tries++; }
   if (WiFi.status()==WL_CONNECTED) { Serial.println(); Serial.print("WiFi connected IP: "); Serial.println(WiFi.localIP()); } else Serial.println("\nWiFi failed");
   Wire.begin(0, 2);
-  if (!g_module.begin(MODULE_ADDR, I2C_IDLE_HZ)) Serial.println(F("module begin FAILED @0x6E"));
-  else { char v[24]; g_module.version(v,sizeof(v)); Serial.print("module version: "); Serial.println(v); }
+  if (!g_microSDexp.begin(MICROSDEXP_ADDR, I2C_IDLE_HZ)) Serial.println(F("microSD begin FAILED @0x6E"));
+  else { char v[24]; g_microSDexp.version(v,sizeof(v)); Serial.print("microSD version: "); Serial.println(v); }
   g_server.on("/", handleRoot);
   g_server.on("/listSDCard", handleList);
   g_server.on("/upload", HTTP_POST, handleUploadPost, handleUploadPiece);

@@ -5,10 +5,10 @@
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CmicroSD module;
+I2CmicroSD microSDexp;
 
 static bool smallRoundtrip(const char *path, uint32_t kLen) {
-  File *w = openFile(&module, path, "w");
+  File *w = openFile(&microSDexp, path, "w");
   if (!w) return false;
   uint8_t chunk[64];
   uint32_t sent = 0;
@@ -21,7 +21,7 @@ static bool smallRoundtrip(const char *path, uint32_t kLen) {
   }
   if (!fileClose(w)) ok = false;
   if (!ok) return false;
-  File *r = openFile(&module, path, "r");
+  File *r = openFile(&microSDexp, path, "r");
   if (!r) return false;
   uint8_t buf[128];
   uint32_t got = 0;
@@ -41,7 +41,7 @@ static bool smallRoundtrip(const char *path, uint32_t kLen) {
 void setup() {
   Serial.begin(115200);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!module.begin(0x6E, 400000)) {
+  if (!microSDexp.begin(0x6E, 400000)) {
     Serial.println(F("AbruptRecovery: begin FAILED"));
     return;
   }
@@ -53,9 +53,9 @@ void setup() {
   snprintf(exPath, sizeof(exPath), "AbruptEx_%lu.BIN", (unsigned long)((millis() / 1000) % 10000));
   char ex2Path[32];
   snprintf(ex2Path, sizeof(ex2Path), "AbruptEx2_%lu.BIN", (unsigned long)((millis() / 1000) % 10000));
-  (void)module.close();
+  (void)microSDexp.close();
   delay(100);
-  File *w = openFile(&module, exPath, "w");
+  File *w = openFile(&microSDexp, exPath, "w");
   if (!w) {
     Serial.println(F("open \"w\" FAILED"));
     return;
@@ -73,7 +73,7 @@ void setup() {
   Serial.println(F("--- awake; barrier is automatic on next open ---"));
 
   // Phase 2: aborted prefix is intact (FILE_SIZE = 1024).
-  uint32_t sz = module.fileSize(exPath);
+  uint32_t sz = microSDexp.fileSize(exPath);
   char b[64];
   snprintf(b, sizeof(b), "FILE_SIZE=%lu (expect 1024)", (unsigned long)sz);
   Serial.println(b);

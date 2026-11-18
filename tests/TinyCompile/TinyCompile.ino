@@ -6,13 +6,13 @@
 #endif
 #include <I2C_microSD_Expansion.h>
 
-static I2CmicroSD module;
+static I2CmicroSD microSDexp;
 
 void setup() {
   pinMode(1, OUTPUT);
-  if (!module.begin(0x6E, 100000)) return;
+  if (!microSDexp.begin(0x6E, 100000)) return;
   static uint8_t buf[16];
-  File *w = openFile(&module, "T.BIN", "w");
+  File *w = openFile(&microSDexp, "T.BIN", "w");
   if (!w) return;
   for (uint8_t i = 0; i < 16; i++) buf[i] = (uint8_t)(0x40 + i);
   fileWrite(w, buf, 16);
@@ -20,7 +20,7 @@ void setup() {
   fileWrite(w, buf, 16);
   fileWrite(w, buf, 16);
   fileClose(w);
-  uint32_t sz = module.fileSize("T.BIN");
+  uint32_t sz = microSDexp.fileSize("T.BIN");
   digitalWrite(1, (sz == 64) ? HIGH : LOW);
 }
 

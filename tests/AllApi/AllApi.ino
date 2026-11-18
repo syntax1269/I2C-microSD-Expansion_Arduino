@@ -1,29 +1,29 @@
 // AllApi.ino — kitchen-sink that references every library API for size comparison.
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
-I2CmicroSD module;
+I2CmicroSD microSDexp;
 static DirEntry ent[8];
 void setup() {
   Serial.begin(115200);
   Wire.begin();
-  module.begin(0x6E, 400000);
-  char v[24]; module.version(v, 24);
-  module.temperatureK();
-  module.adcPA5();
-  CardInfo ci; module.cardInfo(&ci);
-  module.setClockTime(26, 1, 1, 0, 0, 0);
-  module.mkdir("/A"); module.rmdir("/A");
-  module.remove("/A");
-  module.listDir("/", ent, 8);
-  module.reboot();
-  module.format(0);
-  module.exists("/A");
-  module.fileSize("/A");
-  module.isDirectory("/A");
-  module.setPollInterval(10);
-  StatusFrame st; module.readStatus(st);
-  module.waitForOpComplete(0, 1000);
-  module.waitForCommitted(0, 1000);
+  microSDexp.begin(0x6E, 400000);
+  char v[24]; microSDexp.version(v, 24);
+  microSDexp.temperatureK();
+  microSDexp.adcPA5();
+  CardInfo ci; microSDexp.cardInfo(&ci);
+  microSDexp.setClockTime(26, 1, 1, 0, 0, 0);
+  microSDexp.mkdir("/A"); microSDexp.rmdir("/A");
+  microSDexp.remove("/A");
+  microSDexp.listDir("/", ent, 8);
+  microSDexp.reboot();
+  microSDexp.format(0);
+  microSDexp.exists("/A");
+  microSDexp.fileSize("/A");
+  microSDexp.isDirectory("/A");
+  microSDexp.setPollInterval(10);
+  StatusFrame st; microSDexp.readStatus(st);
+  microSDexp.waitForOpComplete(0, 1000);
+  microSDexp.waitForCommitted(0, 1000);
 }
 void loop() {}
 

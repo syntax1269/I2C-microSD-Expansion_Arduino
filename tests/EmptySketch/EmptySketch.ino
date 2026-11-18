@@ -2,7 +2,7 @@
 #include <I2C_microSD_Expansion.h>
 
 void setup() {
-  // M1: I2CmicroSD module; module.begin();
+  // M1: I2CmicroSD microSDexp; microSDexp.begin();
 }
 
 void loop() {}

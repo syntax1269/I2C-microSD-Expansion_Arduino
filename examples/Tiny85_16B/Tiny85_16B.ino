@@ -8,21 +8,21 @@
 #endif
 #include <I2C_microSD_Expansion.h>
 
-static I2CmicroSD module;
+static I2CmicroSD microSDexp;
 static uint8_t tx32[16];
 static uint8_t rx32[16];
 
 void setup() {
   // No Serial on PB2 (SCL). Debug via PB1/PB3 LEDs in the final bring-up.
   pinMode(1, OUTPUT);
-  if (!module.begin(0x6E, 100000)) {
+  if (!microSDexp.begin(0x6E, 100000)) {
     digitalWrite(1, HIGH);  // solid = begin failed
     return;
   }
   digitalWrite(1, LOW);  // off = began
 
   // create + write 4x16 B (64 B total), pattern b[i] = 0x40+i
-  File *w = openFile(&module, "T.BIN", "w");
+  File *w = openFile(&microSDexp, "T.BIN", "w");
   if (!w) {
     digitalWrite(1, HIGH);
     return;
@@ -42,14 +42,14 @@ void setup() {
   }
 
   // size must be 64
-  uint32_t sz = module.fileSize("T.BIN");
+  uint32_t sz = microSDexp.fileSize("T.BIN");
   if (sz != 64) {
     digitalWrite(1, HIGH);
     while (1) {}
   }
 
   // read back + verify byte-perfect
-  File *r = openFile(&module, "T.BIN", "r");
+  File *r = openFile(&microSDexp, "T.BIN", "r");
   if (!r) {
     digitalWrite(1, HIGH);
     return;
@@ -64,7 +64,7 @@ void setup() {
     }
   }
   ok = ok && fileClose(r);
-  ok = ok && module.remove("T.BIN");
+  ok = ok && microSDexp.remove("T.BIN");
   if (!ok) {
     digitalWrite(1, HIGH);
     return;

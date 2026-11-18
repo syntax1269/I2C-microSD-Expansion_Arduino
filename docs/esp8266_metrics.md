@@ -1,5 +1,9 @@
 # ESP8266 (ESP-01S) + ESP32 — measured metrics
 
+> **Measured on module firmware 18.7.6.** The current bench grid (v18.8.19,
+> 100 kHz / 400 kHz / 1 MHz, byte-verified) is in `docs/metrics.md`; the HTTP
+> layer numbers here remain the web-demo reference.
+
 Two hosts, same I²C microSD Expansion module v18.7.6 (rev 2), same host library, same
 pattern `b[i]=(i*7+3)&0xFF`, streamed write→commit→read→verify. ESP8266
 erase at start; cards differ (ESP8266 FAT16/SD2 1.98 GiB, ESP32 FAT32/SDHC 7.82 GiB).

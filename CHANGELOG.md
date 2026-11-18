@@ -5,11 +5,57 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.31] - 2026-11-18
+
+### Fixed
+
+- **`version()` against firmware >= 18.8.0.** CMD 0x0F answers with a 112-byte
+  banner whose first line is the measured clock; the old 16-byte read returned
+  `"20000000"` instead of the version. `version()` now scans the full banner
+  for a dotted version token (`18.8.22` verified on ESP32-S3), while
+  `firmwareBanner()` and `firmwareClockHz()` expose the full text and the
+  measured clock. The legacy bare answer (<= v18.7.x) is still accepted.
+- **`format()` timing.** A real FAT rebuild takes tens of seconds but used the
+  operation timeout; it now waits on its own 300 s budget.
+
+- Version bumped to 0.1.31 (`library.properties`).
+
+## [0.1.30] - 2026-11-18
+
+### Changed
+
+- **Naming standardization** across the Arduino host library (and the unified
+  Qwiic Python driver family, Qwiic_Py + CircuitPython + Arduino): generic
+  identifiers renamed so all three platform ports share one identity. The open
+  file handle's owning device is now `microSDexp` (`MicroSDExpFile` struct in C++,
+  `MicroSDExpFile`/`microSDexp` in Python, `I2CmicroSD` + `microSDexp` in Arduino),
+  and sketches/tests use `microSDexp` for the host instance
+  (`microSDexp.begin(...)`, `openFile(&microSDexp, ...)`). Stale generic sketch
+  constants (`MODULE_ADDR`, `MODULE_PIN_PA5`, `MODULE_BITBANG_PROFILE_SCRIPT`,
+  `MODULE_OK`, `MODULE_ST_COMPLETE`) moved to the unified `MICROSDEXP_*` /
+  `MICROSDEXP_ST_*` / `MICROSDEXP_PIN_*` / `MICROSDEXP_BITBANG_PROFILE_*` names.
+
+- Version bumped to 0.1.30 (`library.properties`).
+
+## [Unreleased]
+
+### Added
+
+- **`examples/NeoPixelBlit/` and `examples/BitBangScript/`** — the two demos the bit-bang feature was missing: a WS2812B frame sequence (all off, the three primaries, a chase, all off) and two token scripts (a 2 s blink and a microsecond pulse burst). Both document what the API cannot enforce: digital-output pin mode first, a cleared workspace before buffering, and no I2C traffic until the module has finished clocking a frame or playing a script.
+
+### Changed
+
+- **`savePINMode()` replaces `saveEEPROM()`** (wire `MICROSDEXP_CMD_SAVEEEPROM` / `0x1A` unchanged). Pin modes still apply immediately in RAM via `setPinMode()`; the EEPROM is written only on this explicit call, so a redundant save is a no-op and dev-loop churn does not wear the EEPROM. README, protocol/wiring docs and the bench runner (`save-pin-mode`) now reflect the save-on-command contract.
+- **README and `docs/` brought up to the current truth:** README rewritten around the shipped surface — bit-bang / NeoPixel / expansion-pin API, the always-compiled bit-bang note in the build-flavor section, a measured performance section, and troubleshooting rows for strips — plus the module-firmware compatibility floor. New `docs/metrics.md` records the v18.8.19 bench grid (100 kHz / 400 kHz / 1 MHz, byte-verified), where the time goes, tier scaling, run-to-run spread and the JSON field map; `docs/wiring.md` now carries measured per-tier throughput and the PA5/PB2/PB3 section; `docs/protocol.md` documents commands `0x10–0x1C` and the `0x2B–0x2E` bit-bang engine with its script tokens and the real 256 B / 85-pixel frame limit; the Nano and ESP8266 metric pages point at the current numbers.
+- **Numbers refreshed and now categorised by FAT type and card type.** Latest grid (`bench-test-20261116-002445`, 7.27 GiB **FAT32/SDHC**, 10 MHz card SPI): **33.1 KB/s write / 30.4 KB/s read** at 1 MHz, flat from 256 KB to 3 MB; 21.4 / 21.0 at 400 kHz, 7.7 / 8.2 at 100 kHz. Because **FAT16 on an SD2 card stays near 18 KB/s even with a 10 MHz card SPI** (17.3 / 19.0, vs 17.8 / 18.3 at 1 MHz — **superseded by the ten-card entry above: that card had negotiated 1 MHz card SPI, and FAT16/SD2 cards at 10 MHz reach 31–33 KB/s**), the docs compare cards side by side rather than blaming the bus, and `bench_test-v3` now tags every throughput row with `fat_type` / `card_type` / `card_capacity_mib` and aggregates `by_fat_type` / `by_card_type` / `by_card`. The write-pacing A/B is recorded too: adaptive 43.13 KB/s vs the polled flow path's 33.27 KB/s on the same 128 KB.
+
+- **Ten-card matrix; the FAT-class conclusion is corrected.** Ten full 20-test runs, one per card (2008–2023, 241 MiB – 119 GiB): every card that negotiated **10 MHz card SPI** reaches 31–33 KB/s write / 30.4–30.7 read at 1 MHz I²C whether it is FAT16/SD2 or FAT32/SDHC, while the two cards at 1 MHz card SPI sit at 17.9 / 18.3. The earlier “FAT16/SD2 caps near 18 KB/s” line is withdrawn — the negotiated card clock was the cause, the class only a correlate. FORMAT failed on 4 of 10 cards (`err=3` card error, `err=-1` test budget) while every other test passed on every mounted card: card-side, not firmware. **The bench now selects the write-pacing mode instead of assuming one:** `apacetest` A/B-tests all four modes, applies the winner to `gPaceMode` (used by every streamed WRITE), `apace [mode]` shows or sets it, and `bench_test-v3.py` sends a 128 KB probe before the first throughput test (`--no-autopace` opts out), recorded as `bench.pacing_probe`. `docs/metrics.md` rewritten around the ten-card matrix, the pacing table and the format failures.
+
 ## [0.1.29] - 2026-11-12
 
 ### Added
 
-- **NeoPixel (WS2812B) output + expansion-pin control:** new public API on `I2CmicroSD` — `bitbangSetMode(pin)`, `bitbangBuffer(offset, data, len)`, `bitbangExecute(profile)`, `bitbangClear()`, plus the one-call convenience `showNeoPixels(pin, grb, pixelCount)` and the pin helpers `setPinMode(pin, mode)` / `writePin(pin, value)`. Frames are pushed as raw GRB bytes (one byte per channel, green first) into the module's frame workspace and latched by the NeoPixel profile; long frames are streamed as consecutive workspace writes. Transport-only: no LED library, no `String`, no heap. New constants in `protocol.h`: `MODULE_PIN_PA5` / `MODULE_PIN_PB2` / `MODULE_PIN_PB3` and `MODULE_BITBANG_PROFILE_NEOPIXEL` / `MODULE_BITBANG_PROFILE_SCRIPT`.
+- **NeoPixel (WS2812B) output + expansion-pin control:** new public API on `I2CmicroSD` — `bitbangSetMode(pin)`, `bitbangBuffer(offset, data, len)`, `bitbangExecute(profile)`, `bitbangClear()`, plus the one-call convenience `showNeoPixels(pin, grb, pixelCount)` and the pin helpers `setPinMode(pin, mode)` / `writePin(pin, value)`. Frames are pushed as raw GRB bytes (one byte per channel, green first) into the module's frame workspace and latched by the NeoPixel profile; long frames are streamed as consecutive workspace writes. Transport-only: no LED library, no `String`, no heap. New constants in `protocol.h`: `MICROSDEXP_PIN_PA5` / `MICROSDEXP_PIN_PB2` / `MICROSDEXP_PIN_PB3` and `MICROSDEXP_BITBANG_PROFILE_NEOPIXEL` / `MICROSDEXP_BITBANG_PROFILE_SCRIPT`.
 
 ## [0.1.28] - 2026-11-08
 
@@ -63,7 +109,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **ESP8266 web upload pinned to stable 400 kHz** (`examples/WebSDModuleEsp8266/`: `I2C_IDLE_HZ 1000000` / `I2C_UPLOAD_HZ 400000`, `module.begin` switch on `UPLOAD_FILE_START` → restore in `POST`/aborted). Raw I2C tolerates 1 MHz at 160 MHz CPU, but multipart web upload at 1 MHz corrupted the stored file (`edb913…`); at 400 kHz it is byte-identical (`fbbab289…`). Bus ceiling is lowest-max among devices on the bus — with only the SD module, absolute stability on ESP8266 web is 400 kHz; at 80 MHz CPU 1 MHz already clamps to 400 kHz. Measured 160 MHz: **13.5 KiB/s up / 12.6 KiB/s down** (vs 14.3 hash-bad at 1 MHz upload, 11.6 at 1 MHz down).
+- **ESP8266 web upload pinned to stable 400 kHz** (`examples/WebSDModuleEsp8266/`: `I2C_IDLE_HZ 1000000` / `I2C_UPLOAD_HZ 400000`, `microSDexp.begin` switch on `UPLOAD_FILE_START` → restore in `POST`/aborted). Raw I2C tolerates 1 MHz at 160 MHz CPU, but multipart web upload at 1 MHz corrupted the stored file (`edb913…`); at 400 kHz it is byte-identical (`fbbab289…`). Bus ceiling is lowest-max among devices on the bus — with only the SD module, absolute stability on ESP8266 web is 400 kHz; at 80 MHz CPU 1 MHz already clamps to 400 kHz. Measured 160 MHz: **13.5 KiB/s up / 12.6 KiB/s down** (vs 14.3 hash-bad at 1 MHz upload, 11.6 at 1 MHz down).
 
 ## [0.1.19] - 2026-11-08
 
@@ -75,7 +121,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **Pins belong to the sketch, not the library (correction of 0.1.17).** Reverted the `Wire.begin(0,2)` hard-code in `I2CmicroSD::begin`; ESP-01S pins are now set in `tests/SweepEsp8266/Sweep.ino` (`Wire.begin(0,2)` before `module.begin()`), and every other example/test now calls `Wire.begin()` (defaults) before `module.begin()`. Custom boards (D1/D2 mini, ESP-12E, LoLin) choose their own pins in the sketch; default-pin boards rely on the library fallback unchanged. Re-verified ESP01S sweep identical (262144@400k 18.1/17.1, `D660AF09`, `LEGACY 17/17` ×3) with pins at sketch level only.
+- **Pins belong to the sketch, not the library (correction of 0.1.17).** Reverted the `Wire.begin(0,2)` hard-code in `I2CmicroSD::begin`; ESP-01S pins are now set in `tests/SweepEsp8266/Sweep.ino` (`Wire.begin(0,2)` before `microSDexp.begin()`), and every other example/test now calls `Wire.begin()` (defaults) before `microSDexp.begin()`. Custom boards (D1/D2 mini, ESP-12E, LoLin) choose their own pins in the sketch; default-pin boards rely on the library fallback unchanged. Re-verified ESP01S sweep identical (262144@400k 18.1/17.1, `D660AF09`, `LEGACY 17/17` ×3) with pins at sketch level only.
 
 ## [0.1.17] - 2026-11-08
 

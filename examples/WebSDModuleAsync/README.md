@@ -2,7 +2,7 @@
 
 Two ESP32 Explorer demos for the I²C microSD Expansion
 (firmware **v18.7.6+**, protocol rev 2). Same GUI, same `/api/*` JSON,
-same I2C 1 MHz (`module.begin(0x6E, 1000000)`), same 128 B chunks —
+same I2C 1 MHz (`microSDexp.begin(0x6E, 1000000)`), same 128 B chunks —
 only the HTTP layer differs.
 
 | | `WebSDModule` (sync) | `WebSDModuleAsync` (async) |

@@ -8,16 +8,30 @@
 
 #define I2CMICROSD_DEFAULT_ADDRESS 0x6E
 #define I2CMICROSD_CHUNK_BYTES 64        // master push size, normal build (module blocks are 128 B)
+// Default bytes requested per READ drain (firmware v18.8.21 can stage 256).
+// 128 keeps every host's default Wire receive buffer safe; call
+// setReadChunkBytes(256) after Wire.setBufferSize(256) to use the full 256.
+#define I2CMICROSD_READ_CHUNK_BYTES 128
+#define I2CMICROSD_READ_CHUNK_MAX 256    // hard per-core cap (overridden below)
 #define I2CMICROSD_POLL_MS 10            // STATUS poll pause
 #define I2CMICROSD_FLOW_POLL_MS 2        // rxFree re-check while write-blocked
 #define I2CMICROSD_OP_TIMEOUT_MS 15000   // x (100000/sclHz) at low clocks; >=2x below 50 kHz
 #define I2CMICROSD_COMMIT_TIMEOUT_MS 30000
+// A full FAT rebuild takes tens of seconds on a large card; format() waits on
+// its own budget instead of I2CMICROSD_OP_TIMEOUT_MS.
+#define I2CMICROSD_FORMAT_TIMEOUT_MS 300000
+// CMD_VERSION answers with a fixed 112 B banner buffer on firmware >= 18.8.0.
+#define I2CMICROSD_VERSION_BANNER_BYTES 112
 #define I2CMICROSD_PATH_MAX 260          // normal (LFN) — Tinyi2cStorage overrides below
 
 // Tinyi2cStorage (curtailed USI tiny build).
 #ifdef Tinyi2cStorage
 #undef I2CMICROSD_CHUNK_BYTES
 #define I2CMICROSD_CHUNK_BYTES 16        // USI tiny: 16-B chunks (<<4 indexing, no div)
+#undef I2CMICROSD_READ_CHUNK_BYTES
+#define I2CMICROSD_READ_CHUNK_BYTES 16   // USI buffer-safe, one drain per request
+#undef I2CMICROSD_READ_CHUNK_MAX
+#define I2CMICROSD_READ_CHUNK_MAX 16
 #undef I2CMICROSD_PATH_MAX
 #define I2CMICROSD_PATH_MAX 25           // 8.3, split name rules, path <=24 incl. NUL=25
 #define I2CMICROSD_POLLS_BEFORE_CLOSE 0  // culled diagnostics
@@ -33,6 +47,10 @@
 #ifdef I2CSDMODULE_MINIMAL
 #undef I2CMICROSD_CHUNK_BYTES
 #define I2CMICROSD_CHUNK_BYTES 16
+#undef I2CMICROSD_READ_CHUNK_BYTES
+#define I2CMICROSD_READ_CHUNK_BYTES 32   // AVR Wire receive buffer is 32 B
+#undef I2CMICROSD_READ_CHUNK_MAX
+#define I2CMICROSD_READ_CHUNK_MAX 32
 #undef I2CMICROSD_PATH_MAX
 #define I2CMICROSD_PATH_MAX 31
 #endif
@@ -62,6 +80,10 @@
 #if defined(__AVR__) && !defined(Tinyi2cStorage)
 #undef I2CMICROSD_CHUNK_BYTES
 #define I2CMICROSD_CHUNK_BYTES 16
+#undef I2CMICROSD_READ_CHUNK_BYTES
+#define I2CMICROSD_READ_CHUNK_BYTES 32   // one CMD_READ drains one 32-B Wire slot
+#undef I2CMICROSD_READ_CHUNK_MAX
+#define I2CMICROSD_READ_CHUNK_MAX 32
 #undef I2CMICROSD_PATH_MAX
 #define I2CMICROSD_PATH_MAX 31
 #endif

@@ -29,7 +29,7 @@
 // mental model: the module calls are small (one 64 B I2C hop), the HTTP
 // layer is just a thin shell.
 //
-// I2C CLOCK: 1 MHz Fm+ (module.begin(0x6E, 1000000)). Both demos run at
+// I2C CLOCK: 1 MHz Fm+ (microSDexp.begin(0x6E, 1000000)). Both demos run at
 // 1 MHz now; sync measured 19.0 KiB/s up / 14.7 KiB/s down for 1 MB at
 // 1 MHz. Async runs the same 128 B chunks, but the TCP task can accept
 // another connection while one streams — the bench for this twin is to
@@ -51,20 +51,20 @@
 // ---------------------------------------------------------------------------
 // Configuration. Change SSID/PASS to your AP.
 // ---------------------------------------------------------------------------
-#define MODULE_ADDR 0x6E
+#define MICROSDEXP_ADDR 0x6E
 #define SSID_TEXT "Cybus Industries Network"
 #define PASS_TEXT "CyB3Rm3n"
 
 // Buffers are compile-time sized so the linker proves no heap growth in
 // *our* code (the Async stack still owns heap internally).
-// MAX_PATH matches protocol.h (Filename[260] on the module).
+// MAX_PATH matches protocol.h (Filename[260] on the microSDexp).
 #define MAX_PATH 260
 #define MAX_ENTRIES 16          // one listing page fits in g_entries
-#define IO_BUFSZ 128            // one HTTP chunk == one module TX drain
+#define IO_BUFSZ 256            // one HTTP chunk == one 256 B module TX drain
 #define HTML_BUFSZ 16384        // largest single HTML page we ever build
 
 // Global driver + async HTTP server.
-static I2CmicroSD g_module;
+static I2CmicroSD g_microSDexp;
 static AsyncWebServer g_server(80);
 
 // Upload streaming state: ESPAsyncWebServer calls the upload callback per
@@ -210,13 +210,13 @@ static void redirect303(AsyncWebServerRequest *req, const char *loc) {
 // was not enough because the loop occupied the TCP task for minutes; the
 // callback pattern above keeps each task slice < ~50 ms.
 static void serveFile(AsyncWebServerRequest *req, const char *path, bool download) {
-  if (!g_module.exists(path)) {
+  if (!g_microSDexp.exists(path)) {
     req->send(404, "text/html", "Not found");
     return;
   }
   const char *mime = download ? "application/octet-stream" : mimeOf(path);
-  uint32_t sz = g_module.fileSize(path);
-  File *f = openFile(&g_module, path, "r");
+  uint32_t sz = g_microSDexp.fileSize(path);
+  File *f = openFile(&g_microSDexp, path, "r");
   if (!f) {
     req->send(500, "text/plain", "open failed");
     return;
@@ -232,15 +232,16 @@ static void serveFile(AsyncWebServerRequest *req, const char *path, bool downloa
   AsyncWebServerResponse *res = req->beginResponse(
       mime, sz, [f, sz](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
         // index = bytes already sent by the engine. Read at most one
-        // 128 B I2C hop per fill; never delay/yield waiting for TCP space
+        // 256 B I2C hop per fill; never delay/yield waiting for TCP space
         // — the engine re-calls us when space frees.
         esp_task_wdt_reset();
         // Use the full window the engine offers (typically tcp_sndbuf).
         // Capping at 512 wasted ~2/3 of every window and forced one ACK
         // round-trip per 512 B — the 3.56 KiB/s bottleneck.
-        // fileRead(>128) still chunks internally on txAvail, so one fill
-        // may take ~150 ms worst-case — still watchdog-safe per slice
-        // because each STATUS poll is <=10 ms and we feed per fill.
+        // fileRead(>128) still chunks internally on txAvail (two 128 B hops
+        // now that the read chunk is 256), so one fill may take ~150 ms
+        // worst-case — still watchdog-safe per slice because each STATUS poll
+        // is <=10 ms and we feed per fill.
         size_t want = maxLen;
         size_t remain = (size_t)sz - index;
         if (want > remain) want = remain;
@@ -269,27 +270,27 @@ static void serveFile(AsyncWebServerRequest *req, const char *path, bool downloa
 static const char kExampleList[] =
     "<pre>// List a directory (DirEntry: name[64], isDir, size)\n"
     "DirEntry e[16];\n"
-    "uint8_t n = module.listDir(\"/\", e, 16);\n"
+    "uint8_t n = microSDexp.listDir(\"/\", e, 16);\n"
     "for (uint8_t i = 0; i &lt; n; i++) {\n"
     "  Serial.println(e[i].name);  // + e[i].isDir / e[i].size\n"
     "}</pre>";
 static const char kExampleWrite[] =
     "<pre>// Write + append (append is always legacy 0x04, never 0x21)\n"
-    "File* w = openFile(&amp;module, \"/LOG.TXT\", \"w\");\n"
+    "File* w = openFile(&amp;microSDexp, \"/LOG.TXT\", \"w\");\n"
     "fileWrite(w, (const uint8_t*)\"hello \", 6);\n"
     "fileClose(w);\n"
-    "File* a = openFile(&amp;module, \"/LOG.TXT\", \"a\");\n"
+    "File* a = openFile(&amp;microSDexp, \"/LOG.TXT\", \"a\");\n"
     "fileWrite(a, (const uint8_t*)\"again\\n\", 6);\n"
     "fileClose(a);</pre>";
 static const char kExampleQuery[] =
     "<pre>// Queries use the STATUS.result latch (v18.7.3)\n"
-    "uint32_t sz = module.fileSize(\"/LOG.TXT\");\n"
-    "bool ex = module.exists(\"/LOG.TXT\");\n"
-    "bool d  = module.isDirectory(\"/DATA\");</pre>";
+    "uint32_t sz = microSDexp.fileSize(\"/LOG.TXT\");\n"
+    "bool ex = microSDexp.exists(\"/LOG.TXT\");\n"
+    "bool d  = microSDexp.isDirectory(\"/DATA\");</pre>";
 static const char kExampleDir[] =
     "<pre>// Directories (SdFat semantics: / absolute, case-insensitive)\n"
-    "module.mkdir(\"/DATA\");\n"
-    "module.rmdir(\"/DATA\");  // must be empty</pre>";
+    "microSDexp.mkdir(\"/DATA\");\n"
+    "microSDexp.rmdir(\"/DATA\");  // must be empty</pre>";
 
 // Root page = the GUI shell. Keep it under HTML_BUFSZ: every form target is
 // one of the handlers below, so clicking a button is itself the example.
@@ -341,7 +342,7 @@ static const char kCss[] =
 static void handleRoot(AsyncWebServerRequest *req) {
   static char buf[HTML_BUFSZ];
   char dir[32] = "/";
-  uint8_t count = g_module.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t count = g_microSDexp.listDir(dir, g_entries, MAX_ENTRIES);
   char table[4096];
   int tn = snprintf(table, sizeof(table),
                     "<table id=fileTable><thead><tr><th>Type</th><th>Name</th><th>Size</th></tr></thead><tbody>");
@@ -403,18 +404,18 @@ static void handleRoot(AsyncWebServerRequest *req) {
                    "<div class=card style='box-shadow:none'><h3>Append</h3><p class=muted>legacy append 0x04 (never truncates)</p>"
                    "<form method='POST' action='/action/append'><input name='file' placeholder='/LOG.TXT' required>"
                    "<input name='text' placeholder='text'><button>append</button></form>"
-                   "<pre>// openFile(&amp;module, \"/LOG.TXT\", \"a\");\n// fileWrite(a, text, n); fileClose(a);</pre></div>"
+                   "<pre>// openFile(&amp;microSDexp, \"/LOG.TXT\", \"a\");\n// fileWrite(a, text, n); fileClose(a);</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Query</h3><p class=muted>exists / isDir / size</p>"
                    "<form method='GET' action='/api/exists'><input name=file placeholder='/LOG.TXT'><button>exists?</button></form>"
                    "<form method='GET' action='/api/size'><input name=file placeholder='/LOG.TXT'><button>size?</button></form>"
-                   "<pre>// size: module.fileSize(\"/LOG.TXT\");</pre></div>"
+                   "<pre>// size: microSDexp.fileSize(\"/LOG.TXT\");</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Directories</h3><p class=muted>mkdir / rmdir (empty only)</p>"
                    "<form method='POST' action='/action/mkdir'><input name='dir' placeholder='/NEWDIR'><button>mkdir</button></form>"
                    "<form method='POST' action='/action/rmdir'><input name='dir' placeholder='/DATA'><button>rmdir</button></form>"
-                   "<pre>// module.mkdir(\"/DATA\");  module.rmdir(\"/DATA\");</pre></div>"
+                   "<pre>// microSDexp.mkdir(\"/DATA\");  microSDexp.rmdir(\"/DATA\");</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Version</h3><p class=muted>0x0F read</p>"
                    "<p><a href='/api/version'>open /api/version</a></p>"
-                   "<pre>// char v[24]; module.version(v, 24);</pre></div>"
+                   "<pre>// char v[24]; microSDexp.version(v, 24);</pre></div>"
                    "</div>"
                    "<p class=muted>Try-it (curl):<br><code>curl 'http://&lt;ip&gt;/api/status'</code> · "
                    "<code>curl 'http://&lt;ip&gt;/api/info'</code></p>"
@@ -505,7 +506,7 @@ static void handleList(AsyncWebServerRequest *req) {
              "<p><a href='/listSDCard?DIR=%s'>&#8592; Up</a></p>", parent);
   }
   n += (int)strlen(html + n);
-  uint8_t total = g_module.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t total = g_microSDexp.listDir(dir, g_entries, MAX_ENTRIES);
   char row[1024];
   snprintf(html + n, sizeof(html) - (size_t)n,
            "<table id=fileTable><thead><tr><th>Type</th><th>Delete</th><th>Name</th><th>Size</th></tr></thead><tbody>");
@@ -570,7 +571,7 @@ static void handleDelete(AsyncWebServerRequest *req) {
     req->send(400, "text/plain", "Missing file argument");
     return;
   }
-  bool ok = g_module.remove(path);
+  bool ok = g_microSDexp.remove(path);
   if (ok) {
     static char parent[MAX_PATH];
     dirOf(path, parent, sizeof(parent));
@@ -584,7 +585,7 @@ static void handleDelete(AsyncWebServerRequest *req) {
 
 // --- Actions: mkdir / rmdir / append (all forms POST here) ---
 
-// POST /action/mkdir dir=/NEWDIR — module.mkdir(), then list the new dir.
+// POST /action/mkdir dir=/NEWDIR — microSDexp.mkdir(), then list the new dir.
 static void handleMkdir(AsyncWebServerRequest *req) {
   static char dir[MAX_PATH];
   copyArg(req, "dir", dir, sizeof(dir));
@@ -592,7 +593,7 @@ static void handleMkdir(AsyncWebServerRequest *req) {
     req->send(400, "text/plain", "Missing dir argument");
     return;
   }
-  if (g_module.mkdir(dir)) {
+  if (g_microSDexp.mkdir(dir)) {
     static char loc[300];
     snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", dir);
     redirect303(req, loc);
@@ -609,7 +610,7 @@ static void handleRmdir(AsyncWebServerRequest *req) {
     req->send(400, "text/plain", "Missing dir argument");
     return;
   }
-  if (g_module.rmdir(dir)) {
+  if (g_microSDexp.rmdir(dir)) {
     static char parent[MAX_PATH];
     dirOf(dir, parent, sizeof(parent));
     static char loc[300];
@@ -630,7 +631,7 @@ static void handleAppend(AsyncWebServerRequest *req) {
     req->send(400, "text/plain", "Missing file argument");
     return;
   }
-  File *a = openFile(&g_module, path, "a");
+  File *a = openFile(&g_microSDexp, path, "a");
   if (!a) {
     req->send(500, "text/plain", "append open failed");
     return;
@@ -670,7 +671,7 @@ static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
     static char target[MAX_PATH];
     joinPath(dest, base, target, sizeof(target));
     Serial.printf("upload -> %s\n", target);
-    g_upload = openFile(&g_module, target, "w");
+    g_upload = openFile(&g_microSDexp, target, "w");
     g_upload_ok = (g_upload != nullptr);
     g_upload_bytes = 0;
   }
@@ -721,7 +722,7 @@ static void handleDownload(AsyncWebServerRequest *req) {
 static void handleNotFound(AsyncWebServerRequest *req) {
   static char uri[MAX_PATH];
   copyUri(req, uri, sizeof(uri));
-  if (g_module.exists(uri)) {
+  if (g_microSDexp.exists(uri)) {
     serveFile(req, uri, false);
     return;
   }
@@ -734,7 +735,7 @@ static void handleNotFound(AsyncWebServerRequest *req) {
 
 static void handleApiStatus(AsyncWebServerRequest *req) {
   StatusFrame st;
-  if (!g_module.readStatus(st)) {
+  if (!g_microSDexp.readStatus(st)) {
     req->send(503, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
@@ -750,7 +751,7 @@ static void handleApiStatus(AsyncWebServerRequest *req) {
 
 static void handleApiVersion(AsyncWebServerRequest *req) {
   char v[24];
-  if (g_module.version(v, sizeof(v)) == 0) {
+  if (g_microSDexp.version(v, sizeof(v)) == 0) {
     req->send(500, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
@@ -761,7 +762,7 @@ static void handleApiVersion(AsyncWebServerRequest *req) {
 
 static void handleApiInfo(AsyncWebServerRequest *req) {
   CardInfo ci;
-  if (!g_module.cardInfo(&ci)) {
+  if (!g_microSDexp.cardInfo(&ci)) {
     req->send(500, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
@@ -782,7 +783,7 @@ static void handleApiInfo(AsyncWebServerRequest *req) {
 }
 
 static void handleApiTemp(AsyncWebServerRequest *req) {
-  uint16_t k = g_module.temperatureK();
+  uint16_t k = g_microSDexp.temperatureK();
   char b[64];
   snprintf(b, sizeof(b), "{\"kelvin\":%u,\"celsius\":%d}", (unsigned)k,
            (int)k - 273);
@@ -794,8 +795,8 @@ static void handleApiSize(AsyncWebServerRequest *req) {
   copyArg(req, "file", path, sizeof(path));
   char b[320];
   snprintf(b, sizeof(b), "{\"file\":\"%s\",\"size\":%lu,\"exists\":%d}", path,
-           (unsigned long)g_module.fileSize(path),
-           g_module.exists(path) ? 1 : 0);
+           (unsigned long)g_microSDexp.fileSize(path),
+           g_microSDexp.exists(path) ? 1 : 0);
   req->send(200, "application/json", String(b));
 }
 
@@ -804,8 +805,8 @@ static void handleApiExists(AsyncWebServerRequest *req) {
   copyArg(req, "file", path, sizeof(path));
   char b[320];
   snprintf(b, sizeof(b), "{\"file\":\"%s\",\"exists\":%d,\"isDirectory\":%d}", path,
-           g_module.exists(path) ? 1 : 0,
-           g_module.isDirectory(path) ? 1 : 0);
+           g_microSDexp.exists(path) ? 1 : 0,
+           g_microSDexp.isDirectory(path) ? 1 : 0);
   req->send(200, "application/json", String(b));
 }
 
@@ -816,7 +817,7 @@ static void handleApiList(AsyncWebServerRequest *req) {
     dir[0] = '/';
     dir[1] = '\0';
   }
-  uint8_t n = g_module.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t n = g_microSDexp.listDir(dir, g_entries, MAX_ENTRIES);
   static char out[2048];
   int m = snprintf(out, sizeof(out), "{\"dir\":\"%s\",\"count\":%u,\"entries\":[", dir, n);
   if (m < 0) m = 0;
@@ -859,13 +860,17 @@ void setup() {
   } else {
     Serial.println("\nWiFi failed");
   }
+  // v18.8.21: let one READ drain both 128 B module TX buffers. ESP32 Wire
+  // clamps requestFrom() to its receive buffer, so grow it before begin().
+  Wire.setBufferSize(256);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!g_module.begin(MODULE_ADDR, 1000000)) {
-    Serial.println(F("module begin FAILED @0x6E"));
+  g_microSDexp.setReadChunkBytes(256);
+  if (!g_microSDexp.begin(MICROSDEXP_ADDR, 1000000)) {
+    Serial.println(F("microSD begin FAILED @0x6E"));
   } else {
     char v[24];
-    g_module.version(v, sizeof(v));
-    Serial.print("module version: ");
+    g_microSDexp.version(v, sizeof(v));
+    Serial.print("microSD version: ");
     Serial.println(v);
   }
   g_server.on("/", HTTP_GET, handleRoot);

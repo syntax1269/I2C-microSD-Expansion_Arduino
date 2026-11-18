@@ -12,6 +12,62 @@
 - `LIST_DIR (0x08)` streams entries via TX buffers (same drain as `READ_FILE`): per entry `'F'/'D' + NUL basename + 4 B size LE`, terminated by **`0xFF`**. The op completes at stream start (like `READ_FILE`); the stream ends with `COMPLETE` on drain.
 - Empty dir ⇒ single `0xFF`. Missing path / file-as-dir ⇒ `ERROR` with no stream. The module never touches SdFat from the ISR; workers stage bytes (v15 wire format, v18 async staging).
 
+## Expansion pins (0x10–0x1C)
+
+| Cmd | Name | Payload | Behaviour |
+|---|---|---|---|
+| `0x10` / `0x12` / `0x14` | `PA5/PB2/PB3_SET_MODE` | 1 B mode | `0` = digital output. The mode takes effect in RAM only; the module never writes EEPROM on a mode change. Persist it explicitly with `0x1A`. |
+| `0x1A` | `SAVEEEPROM` | — | persist the current pin modes + I²C address to EEPROM (explicit only); STOP only, no payload. Expected NVM stall is ~3 ms. |
+| `0x11` / `0x13` / `0x15` | `PA5/PB2/PB3_CONTROL` | 1 B value | drive the pin (output mode); a control write to an input-mode pin is NACKed |
+| `0x16` | `I2C_SET_ADDR` | 1 B address | live address change, applied from STOP (`0x6A–0x6F`) |
+| `0x18` | `ADC_READ_PA5` | — | 12-bit ADC, VREF 1.024 V (≈1 mV/LSB) |
+| `0x19` | `ADC_READ_PB3` | — | always `0xFF` — PB3 has no ADC on the 3224 |
+| `0x1C` | `PIN_STATE_READ` | — | mask: PA5 = bit 0, PB2 = bit 1, PB3 = bit 2 |
+
+## Bit-bang engine (0x2B–0x2E, v18.5.2+)
+
+| Cmd | Name | Payload | Behaviour |
+|---|---|---|---|
+| `0x2B` | `BITBANG_SET_MODE` | 1 B pin ID (`PA5=5`, `PB2=2`, `PB3=3`) | selects the engine's data pin. This does **not** set the pin direction — that is `0x10`/`0x12`/`0x14` mode `0`. |
+| `0x2C` | `BITBANG_BUFFER` | `[offL, offH, len, …data]` | copies `len` bytes to workspace offset; bytes addressed past the 256 B workspace are dropped silently |
+| `0x2D` | `BITBANG_EXECUTE` | 1 B profile (`1` = NeoPixel, `2` = script) | runs from `loop()` with interrupts masked (`cli()`/`sei()`) |
+| `0x2E` | `BITBANG_CLEAR` | — | zeros the workspace and resets the buffered-length mark |
+
+- **One command, one transaction.** The header and payload of `0x2C` travel
+  together (the module reads the three header bytes as part of the same
+  command). The host caps the payload with `I2CMICROSD_BITBANG_MAX` (12 B
+  TinyWireM, 26 B AVR `Wire`, 120 B elsewhere) and the library splits a longer
+  payload into consecutive workspace writes.
+- **Shared 512 B block.** The 256 B workspace aliases the formatter/probe
+  sector buffer, and `0x2C` NACKs while the worker owns that block (format or
+  probe running), so the master retries.
+- **Only buffered bytes are sent.** The module tracks a high-water mark
+  (`bitbangDataLength`) and the NeoPixel profile clocks out exactly that many
+  bytes, so a short frame cannot push stale pixels. The mark only grows until
+  `0x2E`, so clear the workspace before a shorter frame.
+- **Frame limit:** 256 B workspace ⇒ at most 255 bytes = **85 pixels** per
+  frame.
+- **Watchdog:** execution runs with interrupts masked in `loop()`; the bridge
+  watchdog is 8.2 s. Keep a script well inside that, and expect the module to
+  NACK I²C until the blit or script finishes.
+
+### Script tokens (profile 0x02)
+
+| Byte | Token | Payload |
+|---|---|---|
+| `0x01` | `SET_HIGH` | — |
+| `0x02` | `SET_LOW` | — |
+| `0x03` | `DELAY_US` | `usL, usH` (1..65535) |
+| `0x04` | `DELAY_MS` | `ms` (1..255) |
+| `0x05` | `LOOP_GOTO` | `target, count` — jump to byte offset `target`, `count` total passes |
+| `0x00` | end | — |
+
+- Execution stops at `0x00`, at any unrecognised byte, or at the workspace end.
+- `DELAY_US` is counted in CPU cycles derived from the clock measured at
+  power-up, so it holds at 10 MHz and 20 MHz alike.
+- The script runs with the millis tick masked and the TWI peripheral deaf: keep
+  it short and start no I²C traffic until it finishes.
+
 ## Timeouts vs. clock
 
 `timeoutScaled = base × 100000 / sclHz`, but **never below `base`** (the host waits a fixed 15 s at every speed — worker time doesn't track the I2C clock). Ops below **50 kHz Sm** need extended timeouts (≥2× the formula) or they falsely time out. Cap 120 s. (`Sm 50 kHz ≈ 3.4 KB/s`, `10 kHz ≈ 0.7 KB/s`.)
@@ -20,9 +76,9 @@ Per NXP UM10204, Standard-mode is **0 Hz up to 100 kHz** and I2C uses static log
 
 ## Errors
 
-Sketches see only the normalized `ModuleError` enum (`OK / NO_MODULE / NO_FILE / OPEN_FAIL / CARD_ERR / QUEUE_FULL / INVALID / OVERFLOW / TIMEOUT`) — no `Serial.print` text in the library. `Wire` codes are normalized per core:
+Sketches see only the normalized `MicroSDExpError` enum (`OK / NO_MODULE / NO_FILE / OPEN_FAIL / CARD_ERR / QUEUE_FULL / INVALID / OVERFLOW / TIMEOUT`) — no `Serial.print` text in the library. `Wire` codes are normalized per core:
 
-| Wire code | Meaning | `ModuleError` |
+| Wire code | Meaning | `MicroSDExpError` |
 |---|---|---|
 | 0 | OK | `OK` |
 | 1 | Data too long | `OVERFLOW` |
@@ -40,6 +96,3 @@ If a NACK/timeout leaves SDA stuck low, `begin()` issues probing transactions an
 ## Paths
 
 The library passes paths through to the module (SdFat semantics): case-insensitive 8.3 comparison, `/` separator, `DIR/FILE` vs `/DIR` equivalence, trailing `/` ⇒ directory, LFN up to 259 chars (normal) / strict 8.3 one-slash (tiny). The library only length-gates (260/25); overlong paths are rejected before any I2C.
-
-
-

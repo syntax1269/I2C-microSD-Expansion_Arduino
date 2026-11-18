@@ -43,7 +43,7 @@
 //   ESP32 GPIO21 (SDA) ── PA2 (SDA)   module 0x6E
 //   ESP32 GPIO22 (SCL) ── PA3 (SCL)   no external pull-ups (none fitted, use host internal)
 //   GND common, module powered from 5V OR 3.3V (one only, never both).
-//   module.begin(0x6E, 400000) below picks Fm; use 100000 for Sm or 1000000
+//   microSDexp.begin(0x6E, 400000) below picks Fm; use 100000 for Sm or 1000000
 //   for Fm+. ATtiny85 Tinyi2cStorage is ≤100 kHz only (see docs/protocol.md).
 //
 // CURL SMOKE TESTS (replace <ip> with the DHCP serial line)
@@ -63,19 +63,19 @@
 // strings so you can keep them in this file (a real product would move them to
 // NVS/EEPROM — out of scope for the demo).
 // ---------------------------------------------------------------------------
-#define MODULE_ADDR 0x6E
+#define MICROSDEXP_ADDR 0x6E
 #define SSID_TEXT "Cybus Industries Network"
 #define PASS_TEXT "CyB3Rm3n"
 
 // Buffers are compile-time sized so the linker proves no heap growth.
-// MAX_PATH matches protocol.h (Filename[260] on the module).
+// MAX_PATH matches protocol.h (Filename[260] on the microSDexp).
 #define MAX_PATH 260
 #define MAX_ENTRIES 16          // one listing page fits in g_entries
-#define IO_BUFSZ 128            // one HTTP chunk == one module TX drain
+#define IO_BUFSZ 256            // one HTTP chunk == one 256 B module TX drain
 #define HTML_BUFSZ 16384        // largest single HTML page we ever build
 
 // Global driver + HTTP server. `static` keeps construction order sane on ESP32.
-static I2CmicroSD g_module;
+static I2CmicroSD g_microSDexp;
 static WebServer g_server(80);
 
 // Upload streaming state: the ESP32 WebServer calls handleUploadPiece() once
@@ -191,19 +191,19 @@ static const char *mimeOf(const char *p) {
 }
 
 // Streams one file to the client: openFile("r") + set content length, then
-// 128 B fileRead + sendContent chunks until size hits zero. The final empty
+// 256 B fileRead + sendContent chunks until size hits zero. The final empty
 // sendContent() tells the HTTP layer the body is done (chunked framing).
 // Abort-safe (two-shell capture 2026-11-07): the loop polls
-// g_server.client().connected() each 128 B so a curl/browser abort (half-
+// g_server.client().connected() each 256 B so a curl/browser abort (half-
 // downloaded 5.6 MB file) frees the module instead of wedging handleClient().
 static void serveFile(const char *path, bool download) {
-  if (!g_module.exists(path)) {
+  if (!g_microSDexp.exists(path)) {
     g_server.send(404, "text/html", "Not found");
     return;
   }
   const char *mime = download ? "application/octet-stream" : mimeOf(path);
-  uint32_t sz = g_module.fileSize(path);
-  File *f = openFile(&g_module, path, "r");
+  uint32_t sz = g_microSDexp.fileSize(path);
+  File *f = openFile(&g_microSDexp, path, "r");
   if (!f) {
     g_server.send(500, "text/plain", "open failed");
     return;
@@ -248,27 +248,27 @@ static void serveFile(const char *path, bool download) {
 static const char kExampleList[] =
     "<pre>// List a directory (DirEntry: name[64], isDir, size)\n"
     "DirEntry e[16];\n"
-    "uint8_t n = module.listDir(\"/\", e, 16);\n"
+    "uint8_t n = microSDexp.listDir(\"/\", e, 16);\n"
     "for (uint8_t i = 0; i &lt; n; i++) {\n"
     "  Serial.println(e[i].name);  // + e[i].isDir / e[i].size\n"
     "}</pre>";
 static const char kExampleWrite[] =
     "<pre>// Write + append (append is always legacy 0x04, never 0x21)\n"
-    "File* w = openFile(&amp;module, \"/LOG.TXT\", \"w\");\n"
+    "File* w = openFile(&amp;microSDexp, \"/LOG.TXT\", \"w\");\n"
     "fileWrite(w, (const uint8_t*)\"hello \", 6);\n"
     "fileClose(w);\n"
-    "File* a = openFile(&amp;module, \"/LOG.TXT\", \"a\");\n"
+    "File* a = openFile(&amp;microSDexp, \"/LOG.TXT\", \"a\");\n"
     "fileWrite(a, (const uint8_t*)\"again\\n\", 6);\n"
     "fileClose(a);</pre>";
 static const char kExampleQuery[] =
     "<pre>// Queries use the STATUS.result latch (v18.7.3)\n"
-    "uint32_t sz = module.fileSize(\"/LOG.TXT\");\n"
-    "bool ex = module.exists(\"/LOG.TXT\");\n"
-    "bool d  = module.isDirectory(\"/DATA\");</pre>";
+    "uint32_t sz = microSDexp.fileSize(\"/LOG.TXT\");\n"
+    "bool ex = microSDexp.exists(\"/LOG.TXT\");\n"
+    "bool d  = microSDexp.isDirectory(\"/DATA\");</pre>";
 static const char kExampleDir[] =
     "<pre>// Directories (SdFat semantics: / absolute, case-insensitive)\n"
-    "module.mkdir(\"/DATA\");\n"
-    "module.rmdir(\"/DATA\");  // must be empty</pre>";
+    "microSDexp.mkdir(\"/DATA\");\n"
+    "microSDexp.rmdir(\"/DATA\");  // must be empty</pre>";
 
 // Root page = the GUI shell. Keep it under HTML_BUFSZ: every form target is
 // one of the handlers below, so clicking a button is itself the example.
@@ -320,7 +320,7 @@ static const char kCss[] =
 static void handleRoot() {
   static char buf[HTML_BUFSZ];
   char dir[32] = "/";
-  uint8_t count = g_module.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t count = g_microSDexp.listDir(dir, g_entries, MAX_ENTRIES);
   char table[4096];
   int tn = snprintf(table, sizeof(table),
                     "<table id=fileTable><thead><tr><th>Type</th><th>Name</th><th>Size</th></tr></thead><tbody>");
@@ -382,18 +382,18 @@ static void handleRoot() {
                    "<div class=card style='box-shadow:none'><h3>Append</h3><p class=muted>legacy append 0x04 (never truncates)</p>"
                    "<form method='POST' action='/action/append'><input name='file' placeholder='/LOG.TXT' required>"
                    "<input name='text' placeholder='text'><button>append</button></form>"
-                   "<pre>// openFile(&amp;module, \"/LOG.TXT\", \"a\");\n// fileWrite(a, text, n); fileClose(a);</pre></div>"
+                   "<pre>// openFile(&amp;microSDexp, \"/LOG.TXT\", \"a\");\n// fileWrite(a, text, n); fileClose(a);</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Query</h3><p class=muted>exists / isDir / size</p>"
                    "<form method='GET' action='/api/exists'><input name=file placeholder='/LOG.TXT'><button>exists?</button></form>"
                    "<form method='GET' action='/api/size'><input name=file placeholder='/LOG.TXT'><button>size?</button></form>"
-                   "<pre>// size: module.fileSize(\"/LOG.TXT\");</pre></div>"
+                   "<pre>// size: microSDexp.fileSize(\"/LOG.TXT\");</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Directories</h3><p class=muted>mkdir / rmdir (empty only)</p>"
                    "<form method='POST' action='/action/mkdir'><input name='dir' placeholder='/NEWDIR'><button>mkdir</button></form>"
                    "<form method='POST' action='/action/rmdir'><input name='dir' placeholder='/DATA'><button>rmdir</button></form>"
-                   "<pre>// module.mkdir(\"/DATA\");  module.rmdir(\"/DATA\");</pre></div>"
+                   "<pre>// microSDexp.mkdir(\"/DATA\");  microSDexp.rmdir(\"/DATA\");</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Version</h3><p class=muted>0x0F read</p>"
                    "<p><a href='/api/version'>open /api/version</a></p>"
-                   "<pre>// char v[24]; module.version(v, 24);</pre></div>"
+                   "<pre>// char v[24]; microSDexp.version(v, 24);</pre></div>"
                    "</div>"
                    "<p class=muted>Try-it (curl):<br><code>curl 'http://&lt;ip&gt;/api/status'</code> · "
                    "<code>curl 'http://&lt;ip&gt;/api/info'</code></p>"
@@ -483,7 +483,7 @@ static void handleList() {
              "<p><a href='/listSDCard?DIR=%s'>&#8592; Up</a></p>", parent);
   }
   n += (int)strlen(html + n);
-  uint8_t total = g_module.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t total = g_microSDexp.listDir(dir, g_entries, MAX_ENTRIES);
   char row[1024];
   snprintf(html + n, sizeof(html) - (size_t)n,
            "<table id=fileTable><thead><tr><th>Type</th><th>Delete</th><th>Name</th><th>Size</th></tr></thead><tbody>");
@@ -548,7 +548,7 @@ static void handleDelete() {
     g_server.send(400, "text/plain", "Missing file argument");
     return;
   }
-  bool ok = g_module.remove(path);
+  bool ok = g_microSDexp.remove(path);
   if (ok) {
     static char parent[MAX_PATH];
     dirOf(path, parent, sizeof(parent));
@@ -563,7 +563,7 @@ static void handleDelete() {
 
 // --- Actions: mkdir / rmdir / append (all forms POST here) ---
 
-// POST /action/mkdir dir=/NEWDIR — module.mkdir(), then list the new dir.
+// POST /action/mkdir dir=/NEWDIR — microSDexp.mkdir(), then list the new dir.
 static void handleMkdir() {
   static char dir[MAX_PATH];
   copyArg("dir", dir, sizeof(dir));
@@ -571,7 +571,7 @@ static void handleMkdir() {
     g_server.send(400, "text/plain", "Missing dir argument");
     return;
   }
-  if (g_module.mkdir(dir)) {
+  if (g_microSDexp.mkdir(dir)) {
     static char loc[300];
     snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", dir);
     g_server.sendHeader("Location", loc, true);
@@ -589,7 +589,7 @@ static void handleRmdir() {
     g_server.send(400, "text/plain", "Missing dir argument");
     return;
   }
-  if (g_module.rmdir(dir)) {
+  if (g_microSDexp.rmdir(dir)) {
     static char parent[MAX_PATH];
     dirOf(dir, parent, sizeof(parent));
     static char loc[300];
@@ -611,7 +611,7 @@ static void handleAppend() {
     g_server.send(400, "text/plain", "Missing file argument");
     return;
   }
-  File *a = openFile(&g_module, path, "a");
+  File *a = openFile(&g_microSDexp, path, "a");
   if (!a) {
     g_server.send(500, "text/plain", "append open failed");
     return;
@@ -650,7 +650,7 @@ static void handleUploadPiece() {
     static char target[MAX_PATH];
     joinPath(dest, base, target, sizeof(target));
     Serial.printf("upload -> %s\n", target);
-    g_upload = openFile(&g_module, target, "w");
+    g_upload = openFile(&g_microSDexp, target, "w");
     g_upload_ok = (g_upload != nullptr);
     g_upload_bytes = 0;
   } else if (up.status == UPLOAD_FILE_WRITE) {
@@ -670,7 +670,7 @@ static void handleUploadPiece() {
                   g_upload_ok ? "OK" : "FAIL");
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     // Client went away mid-upload (two-shell abort capture): discard the
-    // partial file, free the module, and let the next request proceed.
+    // partial file, free the microSDexp, and let the next request proceed.
     Serial.println("upload aborted: discarding partial file");
     if (g_upload) {
       fileClose(g_upload);
@@ -706,7 +706,7 @@ static void handleDownload() {
 static void handleNotFound() {
   static char uri[MAX_PATH];
   copyUri(uri, sizeof(uri));
-  if (g_module.exists(uri)) {
+  if (g_microSDexp.exists(uri)) {
     serveFile(uri, false);
     return;
   }
@@ -718,7 +718,7 @@ static void handleNotFound() {
 
 static void handleApiStatus() {
   StatusFrame st;
-  if (!g_module.readStatus(st)) {
+  if (!g_microSDexp.readStatus(st)) {
     g_server.send(503, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
@@ -734,7 +734,7 @@ static void handleApiStatus() {
 
 static void handleApiVersion() {
   char v[24];
-  if (g_module.version(v, sizeof(v)) == 0) {
+  if (g_microSDexp.version(v, sizeof(v)) == 0) {
     g_server.send(500, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
@@ -745,7 +745,7 @@ static void handleApiVersion() {
 
 static void handleApiInfo() {
   CardInfo ci;
-  if (!g_module.cardInfo(&ci)) {
+  if (!g_microSDexp.cardInfo(&ci)) {
     g_server.send(500, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
@@ -766,7 +766,7 @@ static void handleApiInfo() {
 }
 
 static void handleApiTemp() {
-  uint16_t k = g_module.temperatureK();
+  uint16_t k = g_microSDexp.temperatureK();
   char b[64];
   snprintf(b, sizeof(b), "{\"kelvin\":%u,\"celsius\":%d}", (unsigned)k,
            (int)k - 273);
@@ -778,8 +778,8 @@ static void handleApiSize() {
   copyArg("file", path, sizeof(path));
   char b[320];
   snprintf(b, sizeof(b), "{\"file\":\"%s\",\"size\":%lu,\"exists\":%d}", path,
-           (unsigned long)g_module.fileSize(path),
-           g_module.exists(path) ? 1 : 0);
+           (unsigned long)g_microSDexp.fileSize(path),
+           g_microSDexp.exists(path) ? 1 : 0);
   g_server.send(200, "application/json", b);
 }
 
@@ -788,8 +788,8 @@ static void handleApiExists() {
   copyArg("file", path, sizeof(path));
   char b[320];
   snprintf(b, sizeof(b), "{\"file\":\"%s\",\"exists\":%d,\"isDirectory\":%d}", path,
-           g_module.exists(path) ? 1 : 0,
-           g_module.isDirectory(path) ? 1 : 0);
+           g_microSDexp.exists(path) ? 1 : 0,
+           g_microSDexp.isDirectory(path) ? 1 : 0);
   g_server.send(200, "application/json", b);
 }
 
@@ -800,7 +800,7 @@ static void handleApiList() {
     dir[0] = '/';
     dir[1] = '\0';
   }
-  uint8_t n = g_module.listDir(dir, g_entries, MAX_ENTRIES);
+  uint8_t n = g_microSDexp.listDir(dir, g_entries, MAX_ENTRIES);
   static char out[2048];
   int m = snprintf(out, sizeof(out), "{\"dir\":\"%s\",\"count\":%u,\"entries\":[", dir, n);
   if (m < 0) m = 0;
@@ -842,13 +842,17 @@ void setup() {
   } else {
     Serial.println("\nWiFi failed");
   }
+  // v18.8.21: let one READ drain both 128 B module TX buffers. ESP32 Wire
+  // clamps requestFrom() to its receive buffer, so grow it before begin().
+  Wire.setBufferSize(256);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!g_module.begin(MODULE_ADDR, 1000000)) {
-    Serial.println(F("module begin FAILED @0x6E"));
+  g_microSDexp.setReadChunkBytes(256);
+  if (!g_microSDexp.begin(MICROSDEXP_ADDR, 1000000)) {
+    Serial.println(F("microSD begin FAILED @0x6E"));
   } else {
     char v[24];
-    g_module.version(v, sizeof(v));
-    Serial.print("module version: ");
+    g_microSDexp.version(v, sizeof(v));
+    Serial.print("microSD version: ");
     Serial.println(v);
   }
   g_server.on("/", handleRoot);

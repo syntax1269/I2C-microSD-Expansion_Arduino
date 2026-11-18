@@ -3,13 +3,13 @@
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CmicroSD module;
+I2CmicroSD microSDexp;
 
 void setup() {
   Serial.begin(115200);
   // Library begin() owns Wire.begin() (+ setClock). ESP32 defaults to SDA21/SCL22.
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!module.begin(0x6E, 1000000)) {
+  if (!microSDexp.begin(0x6E, 1000000)) {
     Serial.println(F("StatusProbe: begin FAILED (no module @0x6E)"));
     return;
   }
@@ -18,7 +18,7 @@ void setup() {
 
 void loop() {
   StatusFrame st;
-  if (module.readStatus(st)) {
+  if (microSDexp.readStatus(st)) {
     char b[96];
     snprintf(b, sizeof(b),
              "rev=%u state=%u opDone=%u error=%u rxFree=%u txAvail=%u result=%lu",

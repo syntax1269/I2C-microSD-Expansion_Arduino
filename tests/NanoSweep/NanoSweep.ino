@@ -8,7 +8,7 @@
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CmicroSD module;
+I2CmicroSD microSDexp;
 static uint8_t chunk[64];
 static uint8_t buf[128];
 
@@ -18,8 +18,8 @@ static uint32_t crcUpd(uint32_t c, const uint8_t *d, size_t n) {
 }
 
 static bool sweepOne(uint32_t bytes, uint32_t hz) {
-  if (!module.begin(0x6E, hz)) return false;
-  File *w = openFile(&module, "NANO_SWEEP.BIN", "w");
+  if (!microSDexp.begin(0x6E, hz)) return false;
+  File *w = openFile(&microSDexp, "NANO_SWEEP.BIN", "w");
   if (!w) return false;
   uint32_t t0 = millis();
   uint32_t sent = 0;
@@ -31,7 +31,7 @@ static bool sweepOne(uint32_t bytes, uint32_t hz) {
   }
   uint32_t wms = millis() - t0;
   if (!fileClose(w)) return false;
-  File *r = openFile(&module, "NANO_SWEEP.BIN", "r");
+  File *r = openFile(&microSDexp, "NANO_SWEEP.BIN", "r");
   if (!r) return false;
   uint32_t t1 = millis();
   uint32_t got = 0, mism = 0;
@@ -58,7 +58,7 @@ static bool sweepOne(uint32_t bytes, uint32_t hz) {
     (unsigned long)got, (unsigned long)mism, (unsigned long)hash,
     (got == bytes && mism == 0) ? "PASS" : "FAIL");
   Serial.println(line);
-  module.remove("NANO_SWEEP.BIN");
+  microSDexp.remove("NANO_SWEEP.BIN");
   return got == bytes && mism == 0;
 }
 
@@ -67,7 +67,7 @@ void setup() {
   delay(300);
   Wire.begin();
   Serial.println("=== Nano sweep ===");
-  if (!module.begin(0x6E, 400000)) { Serial.println("begin FAILED"); return; }
+  if (!microSDexp.begin(0x6E, 400000)) { Serial.println("begin FAILED"); return; }
   delay(8000);
   // 400 kHz (Fm stable) + 100 kHz (Sm stable) sweep: 128/256/512 KB
   sweepOne(131072, 400000);

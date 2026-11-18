@@ -4,7 +4,7 @@
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CmicroSD module;
+I2CmicroSD microSDexp;
 
 static uint32_t crc32_begin() { return 0xFFFFFFFFUL; }
 static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
@@ -20,16 +20,24 @@ static uint32_t crc32_end(uint32_t c) { return c ^ 0xFFFFFFFFUL; }
 
 void setup() {
   Serial.begin(115200);
+#if defined(ARDUINO_ARCH_ESP32)
+  // v18.8.21: the module can stage 256 B across both TX buffers. ESP32 Wire
+  // clamps requestFrom() to its receive buffer, so grow it before begin().
+  Wire.setBufferSize(256);
+#endif
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!module.begin(0x6E, 400000)) {
+  if (!microSDexp.begin(0x6E, 400000)) {
     Serial.println(F("BasicReadWrite: begin FAILED"));
     return;
   }
+#if I2CMICROSD_READ_CHUNK_MAX > 128
+  microSDexp.setReadChunkBytes(256);  // drain both 128 B module buffers per READ
+#endif
 
   const uint32_t kBytes = 65536;
   const char *path = "Example64K.BIN";
 
-  File *w = openFile(&module, path, "w");
+  File *w = openFile(&microSDexp, path, "w");
   if (!w) {
     Serial.println(F("open \"w\" FAILED"));
     return;
@@ -53,14 +61,14 @@ void setup() {
            (unsigned long)kBytes, (unsigned long)(millis() - t0));
   Serial.println(b);
 
-  File *r = openFile(&module, path, "r");
+  File *r = openFile(&microSDexp, path, "r");
   if (!r) {
     Serial.println(F("open \"r\" FAILED"));
     return;
   }
   uint32_t c = crc32_begin();
   uint32_t got = 0, mism = 0;
-  uint8_t buf[128];
+  uint8_t buf[256];
   while (got < kBytes) {
     size_t want = (kBytes - got) > sizeof(buf) ? sizeof(buf) : (kBytes - got);
     size_t n = fileRead(r, buf, want);

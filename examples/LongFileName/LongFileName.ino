@@ -2,7 +2,7 @@
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CmicroSD module;
+I2CmicroSD microSDexp;
 
 // Deterministic LCG (no rand(), no heap): b = (seed>>8)&0xFF, seed = seed*1664525+1013904223.
 static uint8_t lcgByte(uint32_t &seed) {
@@ -11,10 +11,10 @@ static uint8_t lcgByte(uint32_t &seed) {
 }
 
 static bool roundtripOne(const char *path, uint32_t len, uint32_t seed) {
-  File *w = openFile(&module, path, "w");
+  File *w = openFile(&microSDexp, path, "w");
   if (!w) {
     char b[192];
-    snprintf(b, sizeof(b), "  open \"w\" %s FAILED err=%d", path, (int)module.lastError());
+    snprintf(b, sizeof(b), "  open \"w\" %s FAILED err=%d", path, (int)microSDexp.lastError());
     Serial.println(b);
     return false;
   }
@@ -31,7 +31,7 @@ static bool roundtripOne(const char *path, uint32_t len, uint32_t seed) {
   if (!fileClose(w)) ok = false;
   if (!ok) return false;
 
-  File *r = openFile(&module, path, "r");
+  File *r = openFile(&microSDexp, path, "r");
   if (!r) return false;
   uint32_t s2 = seed;
   uint8_t buf[128];
@@ -53,7 +53,7 @@ static bool roundtripOne(const char *path, uint32_t len, uint32_t seed) {
 void setup() {
   Serial.begin(115200);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!module.begin(0x6E, 100000)) {
+  if (!microSDexp.begin(0x6E, 100000)) {
     Serial.println(F("LongFileName: begin FAILED"));
     return;
   }
@@ -61,16 +61,16 @@ void setup() {
   const char *d1 = "LongDirectoryName_LevelOne_0123456789";
   const char *d2 = "LongDirectoryName_LevelOne_0123456789/LongDirectoryName_LevelTwo_0123456789";
   const char *d3 = "LongDirectoryName_LevelOne_0123456789/LongDirectoryName_LevelTwo_0123456789/LongDirectoryName_LevelThree_0123456";
-  bool m1 = module.mkdir(d1);
+  bool m1 = microSDexp.mkdir(d1);
   delay(200);  // worker settle between legacy ops (burst pacing)
-  bool m2 = module.mkdir(d2);
+  bool m2 = microSDexp.mkdir(d2);
   delay(200);
-  bool m3 = module.mkdir(d3);
+  bool m3 = microSDexp.mkdir(d3);
   {
     char b[128];
-    snprintf(b, sizeof(b), "mkdir L1=%d L2=%d L3=%d err=%d", m1 ? 1 : 0, m2 ? 1 : 0, m3 ? 1 : 0, (int)module.lastError());
+    snprintf(b, sizeof(b), "mkdir L1=%d L2=%d L3=%d err=%d", m1 ? 1 : 0, m2 ? 1 : 0, m3 ? 1 : 0, (int)microSDexp.lastError());
     Serial.println(b);
-    snprintf(b, sizeof(b), "isdir L1=%d L2=%d L3=%d", module.isDirectory(d1) ? 1 : 0, module.isDirectory(d2) ? 1 : 0, module.isDirectory(d3) ? 1 : 0);
+    snprintf(b, sizeof(b), "isdir L1=%d L2=%d L3=%d", microSDexp.isDirectory(d1) ? 1 : 0, microSDexp.isDirectory(d2) ? 1 : 0, microSDexp.isDirectory(d3) ? 1 : 0);
     Serial.println(b);
   }
 
@@ -88,9 +88,9 @@ void setup() {
 
   // Listing: deepest dir has 5 files.
   DirEntry entries[8];
-  uint8_t n = module.listDir(d3, entries, 8);
+  uint8_t n = microSDexp.listDir(d3, entries, 8);
   char b[64];
-  snprintf(b, sizeof(b), "LISTDIR deepest count=%u err=%d (expect 5)", (unsigned)n, (int)module.lastError());
+  snprintf(b, sizeof(b), "LISTDIR deepest count=%u err=%d (expect 5)", (unsigned)n, (int)microSDexp.lastError());
   Serial.println(b);
   if (n != 5) fails++;
 

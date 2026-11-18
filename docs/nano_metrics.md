@@ -1,5 +1,10 @@
 # Arduino Nano (ATmega328P, COM6) — serial-only metrics
 
+> **Measured on module firmware 18.7.6.** For the current firmware (v18.8.19)
+> grid, bit-rate utilisation and the 85-pixel NeoPixel limits, see
+> `docs/metrics.md`. The Nano figures below remain valid for the AVR caps
+> (16 B writes / 32 B reads) that still apply.
+
 No WiFi/network on Nano: all feedback is **Serial 115200 over COM6** (CH340 USB). 
 module re-used single-master (same I²C microSD Expansion board as ESP8266/ESP32 benches).
 
@@ -30,7 +35,7 @@ Power the module from **5V *or* 3.3V — pick one, never both** (bench used Nano
 
 ## Repro
 
-`Copy-Item tests\NanoSweep\NanoSweep.ino src\main.cpp; pio run -e nano -t upload` (COM6, 57600 upload baud, 115200 monitor). Add `Wire.begin()` before `module.begin()` in every sketch — library keeps default pins only.
+`Copy-Item tests\NanoSweep\NanoSweep.ino src\main.cpp; pio run -e nano -t upload` (COM6, 57600 upload baud, 115200 monitor). Add `Wire.begin()` before `microSDexp.begin()` in every sketch — library keeps default pins only.
 
 
 

@@ -31,7 +31,7 @@ echo "== arduino-cli: LegacyOps (avr:uno compile-only, 92% RAM) =="
 arduino-cli compile --fqbn arduino:avr:uno --library . tests/LegacyOps
 
 echo "== arduino-cli: examples (avr:uno) =="
-for ex in BasicReadWrite FileSizeCheck LongFileName AbruptRecovery; do
+for ex in BasicReadWrite FileSizeCheck LongFileName AbruptRecovery NeoPixelBlit BitBangScript; do
   echo "-- $ex --"
   arduino-cli compile --fqbn arduino:avr:uno --library . examples/$ex
 done

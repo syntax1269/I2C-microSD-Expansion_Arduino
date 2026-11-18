@@ -11,7 +11,7 @@
 #endif
 
 // Single active file handle (module is single-file; no heap).
-static ModuleFile gActiveFile;
+static MicroSDExpFile gActiveFile;
 
 // Shared staging buffer for all transient frames. The module is single-file
 // and no two transports run concurrently, so readStatus/CardInfo/listDir
@@ -28,7 +28,8 @@ I2CmicroSD::I2CmicroSD()
       _sclHz(0),
       _pollMs(I2CMICROSD_POLL_MS),
       _flowPollMs(I2CMICROSD_FLOW_POLL_MS),
-      _lastError(MODULE_OK),
+      _readChunk(I2CMICROSD_READ_CHUNK_BYTES),
+      _lastError(MICROSDEXP_OK),
       _fileOpen(false),
       _appendMode(false),
       _readStarted(false),
@@ -37,13 +38,26 @@ I2CmicroSD::I2CmicroSD()
       _baseWritten(0),
       _written(0),
       _lastActiveMs(0) {
+  for (int i = 0; i < 8; i++) {
+    _pinLastMode[i] = 0xFF;  // 0xFF = "unknown"; first real apply is never a no-op
+  }
 }
 
 void I2CmicroSD::setPollInterval(uint16_t ms) {
   _pollMs = ms;
 }
 
-ModuleError I2CmicroSD::lastError() const {
+void I2CmicroSD::setReadChunkBytes(size_t n) {
+  if (n == 0) n = 1;
+  if (n > I2CMICROSD_READ_CHUNK_MAX) n = I2CMICROSD_READ_CHUNK_MAX;
+  _readChunk = n;
+}
+
+size_t I2CmicroSD::readChunkBytes() const {
+  return _readChunk;
+}
+
+MicroSDExpError I2CmicroSD::lastError() const {
   return _lastError;
 }
 
@@ -87,6 +101,13 @@ size_t I2CmicroSD::receiveBytes(uint8_t *buf, size_t len) {
   return n;
 #else
   size_t got = I2C_BUS.requestFrom((int)_addr, (int)len);
+  // Some cores (notably ESP32) clamp requestFrom() to the Wire receive
+  // buffer and return 0 when the ask is larger than bufferSize. Fall back to
+  // the always-safe 128 once so a mis-sized host degrades instead of
+  // spinning until the read timeout.
+  if (got == 0 && len > 128) {
+    got = I2C_BUS.requestFrom((int)_addr, 128);
+  }
   size_t n = 0;
   while (I2C_BUS.available() && n < len && n < got) {
     buf[n++] = (uint8_t)I2C_BUS.read();
@@ -97,22 +118,22 @@ size_t I2CmicroSD::receiveBytes(uint8_t *buf, size_t len) {
 
 // Wire error normalization. AVR/Pico/SAMD/esp core codes:
 // 0=OK, 1=data too long, 2=NACK address, 3=NACK data, 4=other, 5=bus timeout.
-ModuleError I2CmicroSD::normalizeWire(uint8_t wireErr) const {
+MicroSDExpError I2CmicroSD::normalizeWire(uint8_t wireErr) const {
   switch (wireErr) {
     case 0:
-      return MODULE_OK;
+      return MICROSDEXP_OK;
     case 2:
-      return MODULE_NO_MODULE;  // NACK on address
+      return MICROSDEXP_NO_MODULE;  // NACK on address
     case 3:
-      return MODULE_INVALID;    // NACK on data (command rejected / no space)
+      return MICROSDEXP_INVALID;    // NACK on data (command rejected / no space)
     case 1:
-      return MODULE_OVERFLOW;   // data too long
+      return MICROSDEXP_OVERFLOW;   // data too long
     case 5:
-      return MODULE_TIMEOUT;    // bus timeout
+      return MICROSDEXP_TIMEOUT;    // bus timeout
     case 4:
-      return MODULE_CARD_ERR;   // other bus error
+      return MICROSDEXP_CARD_ERR;   // other bus error
     default:
-      return MODULE_CARD_ERR;
+      return MICROSDEXP_CARD_ERR;
   }
 }
 
@@ -138,7 +159,7 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
 
   if (!_wireBegun) {
     // Pin selection is owned by the sketch: call Wire.begin(sda,scl) before
-    // module.begin() on boards that differ from the core defaults (e.g.
+    // microSDexp.begin() on boards that differ from the core defaults (e.g.
     // ESP-01S SDA0/SCL2). Core Wire preserves those pins on re-begin;
     // this fallback keeps default-pin boards (ESP32 21/22, Uno, ...) working.
     I2C_BUS.begin();
@@ -163,7 +184,7 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
   // live range per wiring doc). Keeps sketches honest about the default 0x6E.
   StatusFrame st;
   if (readStatus(st)) {
-    _lastError = MODULE_OK;
+    _lastError = MICROSDEXP_OK;
     return true;
   }
   for (uint8_t addr = 0x6A; addr <= 0x6F; addr++) {
@@ -172,19 +193,19 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
     _addr = addr;
     if (readStatus(st)) {
       _addr = addr;
-      _lastError = MODULE_OK;
+      _lastError = MICROSDEXP_OK;
       return true;
     }
     _addr = saved;
   }
-  _lastError = MODULE_NO_MODULE;
+  _lastError = MICROSDEXP_NO_MODULE;
   return false;
 }
 
 bool I2CmicroSD::readStatus(StatusFrame &out) {
   // Repeated-START: endTransmission(false) then requestFrom (never STOP
   // between command and read — module discards command on STOP, see fw v17).
-  uint8_t err = sendCmd(MODULE_CMD_STATUS, nullptr, 0, false);
+  uint8_t err = sendCmd(MICROSDEXP_CMD_STATUS, nullptr, 0, false);
   if (err != 0) return false;
   size_t n = receiveBytes(g_shared, 12);
   if (n < 12) return false;
@@ -209,12 +230,12 @@ int I2CmicroSD::waitForOpComplete(uint8_t doneBefore, uint32_t timeoutMs) {
       continue;
     }
     if (st.opDone != doneBefore) {
-      _lastError = MODULE_OK;
+      _lastError = MICROSDEXP_OK;
       return (int)st.error;  // 0 = COMPLETE
     }
     delay(_pollMs);
   }
-  _lastError = MODULE_TIMEOUT;
+  _lastError = MICROSDEXP_TIMEOUT;
   return -1;
 }
 
@@ -224,8 +245,8 @@ bool I2CmicroSD::waitForCommitted(uint32_t target, uint32_t timeoutMs) {
   while ((millis() - start) < limit) {
     StatusFrame st;
     if (readStatus(st)) {
-      if (st.state == MODULE_ST_ERROR) {
-        _lastError = MODULE_CARD_ERR;
+      if (st.state == MICROSDEXP_ST_ERROR) {
+        _lastError = MICROSDEXP_CARD_ERR;
         return false;
       }
       if (st.result >= target) {
@@ -234,7 +255,7 @@ bool I2CmicroSD::waitForCommitted(uint32_t target, uint32_t timeoutMs) {
     }
     delay(_pollMs);
   }
-  _lastError = MODULE_TIMEOUT;
+  _lastError = MICROSDEXP_TIMEOUT;
   return false;
 }
 
@@ -243,7 +264,7 @@ bool I2CmicroSD::waitForCommitted(uint32_t target, uint32_t timeoutMs) {
 bool I2CmicroSD::barrierCloseFlush() {
   StatusFrame st;
   uint8_t db = readStatus(st) ? st.opDone : 0;
-  uint8_t err = sendCmd(MODULE_CMD_CLOSE_FLUSH, nullptr, 0, true);
+  uint8_t err = sendCmd(MICROSDEXP_CMD_CLOSE_FLUSH, nullptr, 0, true);
   if (err != 0) return false;
   return waitForOpComplete(db, I2CMICROSD_OP_TIMEOUT_MS) == 0;
 }
@@ -265,21 +286,21 @@ void I2CmicroSD::barrierIfGap() {
 // max, each component <=12 chars (8+dot+3), path <=24 incl. NUL=25).
 bool I2CmicroSD::validPath(const char *path) {
   if (!path || path[0] == '\0') {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return false;
   }
   size_t n = 0;
   while (path[n] != '\0') {
     n++;
     if (n >= (size_t)I2CMICROSD_PATH_MAX) {
-      _lastError = MODULE_INVALID;
+      _lastError = MICROSDEXP_INVALID;
       return false;
     }
   }
 #if defined(Tinyi2cStorage)
   // Strict 8.3, one '/' maximum, leading '/' rejected.
   if (path[0] == '/') {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return false;
   }
   uint8_t slashes = 0;
@@ -289,12 +310,12 @@ bool I2CmicroSD::validPath(const char *path) {
     char c = path[i];
     if (c == '/') {
       if (compLen == 0) {
-        _lastError = MODULE_INVALID;
+        _lastError = MICROSDEXP_INVALID;
         return false;  // empty component
       }
       slashes++;
       if (slashes > 1) {
-        _lastError = MODULE_INVALID;
+        _lastError = MICROSDEXP_INVALID;
         return false;  // more than one '/'
       }
       compLen = 0;
@@ -303,13 +324,13 @@ bool I2CmicroSD::validPath(const char *path) {
       compLen++;
       dotSeen++;
       if (compLen > 12 || dotSeen > 1) {
-        _lastError = MODULE_INVALID;
+        _lastError = MICROSDEXP_INVALID;
         return false;
       }
     } else {
       compLen++;
       if (compLen > 12) {
-        _lastError = MODULE_INVALID;
+        _lastError = MICROSDEXP_INVALID;
         return false;  // 8.3 component too long (8+dot+3)
       }
     }
@@ -321,7 +342,7 @@ bool I2CmicroSD::validPath(const char *path) {
 // Store path via 0x01 (no worker op; consumed by the next op command).
 bool I2CmicroSD::submitFilename(const char *path) {
   I2C_BUS.beginTransmission(_addr);
-  I2C_BUS.write(MODULE_CMD_FILENAME);
+  I2C_BUS.write(MICROSDEXP_CMD_FILENAME);
   size_t i = 0;
   while (path[i] != '\0' && i < (size_t)(I2CMICROSD_PATH_MAX - 1)) {
     I2C_BUS.write((uint8_t)path[i]);
@@ -343,7 +364,7 @@ int I2CmicroSD::legacyOp(uint8_t cmd, const char *path, uint32_t *resultOut) {
   if (sendCmd(cmd, nullptr, 0, true) != 0) return 101;
   int err = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
   if (err < 0) {
-    _lastError = MODULE_TIMEOUT;
+    _lastError = MICROSDEXP_TIMEOUT;
     return err;
   }
   if (resultOut) {
@@ -352,9 +373,9 @@ int I2CmicroSD::legacyOp(uint8_t cmd, const char *path, uint32_t *resultOut) {
     else *resultOut = 0;
   }
   if (err != 0) {
-    _lastError = (err == MODULE_ERR_OPEN) ? MODULE_OPEN_FAIL : MODULE_CARD_ERR;
+    _lastError = (err == MICROSDEXP_ERR_OPEN) ? MICROSDEXP_OPEN_FAIL : MICROSDEXP_CARD_ERR;
   } else {
-    _lastError = MODULE_OK;
+    _lastError = MICROSDEXP_OK;
   }
   return err;
 }
@@ -362,24 +383,24 @@ int I2CmicroSD::legacyOp(uint8_t cmd, const char *path, uint32_t *resultOut) {
 #ifndef I2CSDMODULE_MINIMAL
 bool I2CmicroSD::mkdir(const char *path) {
   if (!validPath(path)) return false;
-  return legacyOp(MODULE_CMD_MAKE_DIR, path, nullptr) == 0;
+  return legacyOp(MICROSDEXP_CMD_MAKE_DIR, path, nullptr) == 0;
 }
 
 bool I2CmicroSD::rmdir(const char *path) {
   if (!validPath(path)) return false;
-  return legacyOp(MODULE_CMD_REMOVE_DIR, path, nullptr) == 0;
+  return legacyOp(MICROSDEXP_CMD_REMOVE_DIR, path, nullptr) == 0;
 }
 
 bool I2CmicroSD::remove(const char *path) {
   if (!validPath(path)) return false;
-  return legacyOp(MODULE_CMD_REMOVE_FILE, path, nullptr) == 0;
+  return legacyOp(MICROSDEXP_CMD_REMOVE_FILE, path, nullptr) == 0;
 }
 #endif
 
 bool I2CmicroSD::exists(const char *path) {
   if (!validPath(path)) return false;
   uint32_t res = 0;
-  if (legacyOp(MODULE_CMD_FILE_EXISTS, path, &res) != 0) return false;
+  if (legacyOp(MICROSDEXP_CMD_FILE_EXISTS, path, &res) != 0) return false;
   return res == 1;
 }
 
@@ -387,7 +408,7 @@ bool I2CmicroSD::exists(const char *path) {
 bool I2CmicroSD::isDirectory(const char *path) {
   if (!validPath(path)) return false;
   uint32_t res = 0;
-  if (legacyOp(MODULE_CMD_IS_DIRECTORY, path, &res) != 0) return false;
+  if (legacyOp(MICROSDEXP_CMD_IS_DIRECTORY, path, &res) != 0) return false;
   return res == 1;
 }
 #endif
@@ -395,75 +416,128 @@ bool I2CmicroSD::isDirectory(const char *path) {
 uint32_t I2CmicroSD::fileSize(const char *path) {
   if (!validPath(path)) return 0;
   uint32_t res = 0;
-  if (legacyOp(MODULE_CMD_FILE_SIZE, path, &res) != 0) return 0;
+  if (legacyOp(MICROSDEXP_CMD_FILE_SIZE, path, &res) != 0) return 0;
   return res;
 }
 
 #if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
-uint8_t I2CmicroSD::version(char *buf, uint8_t buflen) {
+uint8_t I2CmicroSD::firmwareBanner(char *buf, uint8_t buflen) {
   if (!buf || buflen < 2) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return 0;
   }
-  // Repeated-START: 0x0F then stream NUL-free version text.
-  size_t want = buflen - 1;
-  if (want > 16) want = 16;
-  uint8_t err = sendCmd(MODULE_CMD_VERSION, nullptr, 0, false);
+  // Firmware >= 18.8.0 answers with a 112-byte multi-line banner; older
+  // firmware answers with the bare version string followed by NUL padding.
+  size_t want = (size_t)buflen - 1;
+  if (want > I2CMICROSD_VERSION_BANNER_BYTES) want = I2CMICROSD_VERSION_BANNER_BYTES;
+  uint8_t err = sendCmd(MICROSDEXP_CMD_VERSION, nullptr, 0, false);
   if (err != 0) {
     buf[0] = '\0';
     return 0;
   }
   size_t n = receiveBytes((uint8_t *)buf, want);
-  // Stop at embedded NUL if the module ever sends one (it doesn't today).
   size_t out = 0;
   while (out < n && buf[out] != '\0') out++;
   buf[out] = '\0';
-  _lastError = MODULE_OK;
+  _lastError = MICROSDEXP_OK;
   return (uint8_t)out;
 }
 
+uint8_t I2CmicroSD::version(char *buf, uint8_t buflen) {
+  uint8_t n = firmwareBanner(buf, buflen);
+  if (n == 0) return 0;
+  // Accept both the bare "18.7.6" string and the >=18.8 banner, whose first
+  // line is the measured clock and whose second line carries "v18.8.22".
+  const char *p = buf;
+  while (*p) {
+    while (*p == ' ' || *p == '\r' || *p == '\n' || *p == '\t') ++p;
+    if (!*p) break;
+    const char *start = p;
+    while (*p && *p != ' ' && *p != '\r' && *p != '\n' && *p != '\t') ++p;
+    const char *tok = start;
+    size_t len = (size_t)(p - start);
+    if (len && (*tok == 'v' || *tok == 'V')) { ++tok; --len; }
+    while (len && (tok[len - 1] == ',' || tok[len - 1] == ';' ||
+                   tok[len - 1] == '(' || tok[len - 1] == ')')) --len;
+    bool dotted = len >= 3 && memchr(tok, '.', len) != nullptr &&
+                  tok[0] >= '0' && tok[0] <= '9';
+    for (size_t i = 0; i < len && dotted; ++i) {
+      if (tok[i] != '.' && (tok[i] < '0' || tok[i] > '9')) dotted = false;
+    }
+    if (dotted) {
+      if (tok != buf) memmove(buf, tok, len);
+      buf[len] = '\0';
+      return (uint8_t)len;
+    }
+  }
+  // No dotted token (legacy short answer, or the caller's buffer was too
+  // small to reach the version line): return the text verbatim.
+  return n;
+}
+
+uint32_t I2CmicroSD::firmwareClockHz() {
+  char banner[I2CMICROSD_VERSION_BANNER_BYTES];
+  if (firmwareBanner(banner, sizeof(banner)) == 0) return 0;
+  const char *p = banner;
+  while (*p && *p != '\n' && *p != '\r') ++p;
+  // First line: "Clock: 20000000 Hz (fuse OSCCFG=0x7E)".
+  char first[32];
+  size_t n = (size_t)(p - banner);
+  if (n >= sizeof(first)) n = sizeof(first) - 1;
+  memcpy(first, banner, n);
+  first[n] = '\0';
+  p = first;
+  while (*p && (*p < '0' || *p > '9')) ++p;
+  uint32_t hz = 0;
+  while (*p >= '0' && *p <= '9') {
+    hz = hz * 10UL + (uint32_t)(*p - '0');
+    ++p;
+  }
+  return hz;
+}
+
 uint16_t I2CmicroSD::temperatureK() {
-  uint8_t err = sendCmd(MODULE_CMD_TEMP_READ, nullptr, 0, false);
+  uint8_t err = sendCmd(MICROSDEXP_CMD_TEMP_READ, nullptr, 0, false);
   if (err != 0) {
     _lastError = normalizeWire(err);
     return 0;
   }
   if (receiveBytes(g_shared, 2) < 2) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return 0;
   }
-  _lastError = MODULE_OK;
+  _lastError = MICROSDEXP_OK;
   return (uint16_t)g_shared[0] | ((uint16_t)g_shared[1] << 8);
 }
 
 uint16_t I2CmicroSD::adcPA5() {
-  uint8_t err = sendCmd(MODULE_CMD_ADC_READ_PA5, nullptr, 0, false);
+  uint8_t err = sendCmd(MICROSDEXP_CMD_ADC_READ_PA5, nullptr, 0, false);
   if (err != 0) {
     _lastError = normalizeWire(err);
     return 0;
   }
   if (receiveBytes(g_shared, 3) < 2) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return 0;
   }
   // 0xFF/0xFF marks an unavailable channel on this part.
   if (g_shared[0] == 0xFF && g_shared[1] == 0xFF) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return 0xFFFF;
   }
-  _lastError = MODULE_OK;
+  _lastError = MICROSDEXP_OK;
   return (uint16_t)g_shared[0] | ((uint16_t)g_shared[1] << 8);
 }
 
 bool I2CmicroSD::cardInfo(CardInfo *out) {
   if (!out) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return false;
   }
-  uint8_t err = sendCmd(MODULE_CMD_CARD_INFO, nullptr, 0, false);
+  uint8_t err = sendCmd(MICROSDEXP_CMD_CARD_INFO, nullptr, 0, false);
   if (err != 0) return false;
   if (receiveBytes(g_shared, 24) < 24) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return false;
   }
   out->mounted = g_shared[0];
@@ -476,40 +550,40 @@ bool I2CmicroSD::cardInfo(CardInfo *out) {
   out->errData = (uint16_t)g_shared[14] | ((uint16_t)g_shared[15] << 8);
   out->clusterCount = (uint32_t)g_shared[16] | ((uint32_t)g_shared[17] << 8) | ((uint32_t)g_shared[18] << 16) | ((uint32_t)g_shared[19] << 24);
   out->sckHz = (uint32_t)g_shared[20] | ((uint32_t)g_shared[21] << 8) | ((uint32_t)g_shared[22] << 16) | ((uint32_t)g_shared[23] << 24);
-  _lastError = MODULE_OK;
+  _lastError = MICROSDEXP_OK;
   return true;
 }
 
 void I2CmicroSD::setClockTime(uint8_t y, uint8_t mo, uint8_t d, uint8_t h, uint8_t mi, uint8_t s) {
   g_shared[0] = y; g_shared[1] = mo; g_shared[2] = d;
   g_shared[3] = h; g_shared[4] = mi; g_shared[5] = s;
-  uint8_t err = sendCmd(MODULE_CMD_CLOCK_SET, g_shared, 6, true);
+  uint8_t err = sendCmd(MICROSDEXP_CMD_CLOCK_SET, g_shared, 6, true);
   // No read-back; firmware applies STOP (silently ignores wrong length).
   if (err != 0) _lastError = normalizeWire(err);
-  else _lastError = MODULE_OK;
+  else _lastError = MICROSDEXP_OK;
 }
 
 void I2CmicroSD::reboot() {
-  uint8_t err = sendCmd(MODULE_CMD_REBOOT, nullptr, 0, true);
+  uint8_t err = sendCmd(MICROSDEXP_CMD_REBOOT, nullptr, 0, true);
   _lastError = normalizeWire(err);
 }
 
 bool I2CmicroSD::format(uint8_t mode) {
   if (mode > 1) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return false;
   }
   // Explicit-only (no token); guards live in sketch/UI.
   StatusFrame before;
   uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
   g_shared[0] = mode;
-  if (sendCmd(MODULE_CMD_FORMAT, g_shared, 1, true) != 0) return false;
-  int err = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
+  if (sendCmd(MICROSDEXP_CMD_FORMAT, g_shared, 1, true) != 0) return false;
+  int err = waitForOpComplete(doneBefore, I2CMICROSD_FORMAT_TIMEOUT_MS);
   if (err != 0) {
-    _lastError = (err == -1) ? MODULE_TIMEOUT : MODULE_CARD_ERR;
+    _lastError = (err == -1) ? MICROSDEXP_TIMEOUT : MICROSDEXP_CARD_ERR;
     return false;
   }
-  _lastError = MODULE_OK;
+  _lastError = MICROSDEXP_OK;
   return true;
 }
 
@@ -519,16 +593,16 @@ bool I2CmicroSD::format(uint8_t mode) {
 // 0x23 repeated-START. Names capped at 63 chars (DirEntry.name[64]).
 uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
   if (!validPath(path) || !out || outCap == 0) {
-    if (!path) _lastError = MODULE_INVALID;
+    if (!path) _lastError = MICROSDEXP_INVALID;
     return 0;
   }
   StatusFrame before;
   uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
   if (!submitFilename(path)) return 0;
-  if (sendCmd(MODULE_CMD_LIST_DIR, nullptr, 0, true) != 0) return 0;
+  if (sendCmd(MICROSDEXP_CMD_LIST_DIR, nullptr, 0, true) != 0) return 0;
   int opErr = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
   if (opErr != 0) {
-    ModuleError e = (opErr == -1) ? MODULE_TIMEOUT : MODULE_OPEN_FAIL;
+    MicroSDExpError e = (opErr == -1) ? MICROSDEXP_TIMEOUT : MICROSDEXP_OPEN_FAIL;
     (void)barrierCloseFlush();
     _lastError = e;
     return 0;
@@ -537,9 +611,9 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
   // wait returned 0 but the state latched ERROR — treat as open-fail.
   {
     StatusFrame stchk;
-    if (readStatus(stchk) && stchk.state == MODULE_ST_ERROR) {
+    if (readStatus(stchk) && stchk.state == MICROSDEXP_ST_ERROR) {
       (void)barrierCloseFlush();
-      _lastError = MODULE_OPEN_FAIL;
+      _lastError = MICROSDEXP_OPEN_FAIL;
       return 0;
     }
   }
@@ -557,7 +631,7 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
   uint32_t limit = scaleTimeout(I2CMICROSD_COMMIT_TIMEOUT_MS);
   while (!finished) {
     if ((millis() - start) >= limit) {
-      _lastError = MODULE_TIMEOUT;
+      _lastError = MICROSDEXP_TIMEOUT;
       break;
     }
     StatusFrame st;
@@ -565,14 +639,14 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
       delay(_pollMs);
       continue;
     }
-    if (st.state == MODULE_ST_ERROR) {
-      _lastError = MODULE_CARD_ERR;
+    if (st.state == MICROSDEXP_ST_ERROR) {
+      _lastError = MICROSDEXP_CARD_ERR;
       count = 0;
       break;
     }
     if (st.txAvail > 0) {
-      if (sendCmd(MODULE_CMD_READ, nullptr, 0, false) != 0) {
-        _lastError = MODULE_CARD_ERR;
+      if (sendCmd(MICROSDEXP_CMD_READ, nullptr, 0, false) != 0) {
+        _lastError = MICROSDEXP_CARD_ERR;
         count = 0;
         break;
       }
@@ -643,7 +717,7 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
       }
       continue;
     }
-    if (st.state == MODULE_ST_COMPLETE && pstate != P_END) {
+    if (st.state == MICROSDEXP_ST_COMPLETE && pstate != P_END) {
       // Stream sealed (0xFF drained) or empty (single 0xFF).
       break;
     }
@@ -651,10 +725,10 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
   }
   // Barrier (CLOSE_FLUSH) to re-sync opDone after listing.
   // Preserve a drain error across the barrier (barrier resets lastError).
-  ModuleError preserved = _lastError;
+  MicroSDExpError preserved = _lastError;
   (void)barrierCloseFlush();
   if (overflow) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return 0;
   }
   _lastError = preserved;
@@ -681,12 +755,12 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
 // commands that continue at the next workspace offset.
 bool I2CmicroSD::bitbangBuffer(uint16_t offset, const uint8_t *data, uint8_t len) {
   if (!data || len == 0) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return false;
   }
   // The offset field is 16 bit: the written range must be addressable.
   if ((uint32_t)offset + (uint32_t)len > 0xFFFFUL) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return false;
   }
   uint16_t sent = 0;
@@ -699,7 +773,7 @@ bool I2CmicroSD::bitbangBuffer(uint16_t offset, const uint8_t *data, uint8_t len
     g_shared[2] = chunk;
     for (uint8_t i = 0; i < chunk; i++) g_shared[3 + i] = data[sent + i];
     // Header and payload go out together: one command, one transaction.
-    if (sendCmd(MODULE_CMD_BITBANG_BUFFER, g_shared, (size_t)3 + chunk, true) != 0) return false;
+    if (sendCmd(MICROSDEXP_CMD_BITBANG_BUFFER, g_shared, (size_t)3 + chunk, true) != 0) return false;
     sent = (uint16_t)(sent + chunk);
   }
   return true;
@@ -707,28 +781,28 @@ bool I2CmicroSD::bitbangBuffer(uint16_t offset, const uint8_t *data, uint8_t len
 
 bool I2CmicroSD::bitbangSetMode(uint8_t pin) {
   g_shared[0] = pin;
-  return sendCmd(MODULE_CMD_BITBANG_SET_MODE, g_shared, 1, true) == 0;
+  return sendCmd(MICROSDEXP_CMD_BITBANG_SET_MODE, g_shared, 1, true) == 0;
 }
 
 bool I2CmicroSD::bitbangExecute(uint8_t profile) {
   g_shared[0] = profile;
-  return sendCmd(MODULE_CMD_BITBANG_EXECUTE, g_shared, 1, true) == 0;
+  return sendCmd(MICROSDEXP_CMD_BITBANG_EXECUTE, g_shared, 1, true) == 0;
 }
 
 void I2CmicroSD::bitbangClear() {
   // 0x2E takes no payload: the module zeroes its workspace on STOP.
-  (void)sendCmd(MODULE_CMD_BITBANG_CLEAR, nullptr, 0, true);
+  (void)sendCmd(MICROSDEXP_CMD_BITBANG_CLEAR, nullptr, 0, true);
 }
 
 // Convenience wrapper: set the data pin, push the whole GRB frame, latch it.
 bool I2CmicroSD::showNeoPixels(uint8_t pin, const uint8_t *grb, uint16_t pixelCount) {
   if (!grb || pixelCount == 0) {
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return false;
   }
   uint32_t bytes = (uint32_t)pixelCount * 3u;  // 3 bytes per pixel (GRB)
   if (bytes > 255u * 3u) {                   // frame length field is 1 byte
-    _lastError = MODULE_INVALID;
+    _lastError = MICROSDEXP_INVALID;
     return false;
   }
   if (!bitbangSetMode(pin)) return false;
@@ -740,7 +814,7 @@ bool I2CmicroSD::showNeoPixels(uint8_t pin, const uint8_t *grb, uint16_t pixelCo
     if (!bitbangBuffer((uint16_t)sent, grb + sent, chunk)) return false;
     sent += chunk;
   }
-  return bitbangExecute(MODULE_BITBANG_PROFILE_NEOPIXEL);
+  return bitbangExecute(MICROSDEXP_BITBANG_PROFILE_NEOPIXEL);
 }
 
 // Expansion-pin control: the mode/control command pair depends on the pin,
@@ -748,25 +822,42 @@ bool I2CmicroSD::showNeoPixels(uint8_t pin, const uint8_t *grb, uint16_t pixelCo
 bool I2CmicroSD::setPinMode(uint8_t pin, uint8_t mode) {
   uint8_t cmd;
   switch (pin) {
-    case MODULE_PIN_PA5: cmd = MODULE_CMD_PA5_SET_MODE; break;
-    case MODULE_PIN_PB2: cmd = MODULE_CMD_PB2_SET_MODE; break;
-    case MODULE_PIN_PB3: cmd = MODULE_CMD_PB3_SET_MODE; break;
+    case MICROSDEXP_PIN_PA5: cmd = MICROSDEXP_CMD_PA5_SET_MODE; break;
+    case MICROSDEXP_PIN_PB2: cmd = MICROSDEXP_CMD_PB2_SET_MODE; break;
+    case MICROSDEXP_PIN_PB3: cmd = MICROSDEXP_CMD_PB3_SET_MODE; break;
     default:
-      _lastError = MODULE_INVALID;
+      _lastError = MICROSDEXP_INVALID;
       return false;
+  }
+  // Dedup: the value only applies in place once and only persists on an
+  // explicit savePINMode(), so a redundant apply writes nothing and never
+  // churns the module EEPROM (no auto-persist contract).
+  if ((pin < 8) && (_pinLastMode[pin] == mode)) {
+    return true;
+  }
+  if (pin < 8) {
+    _pinLastMode[pin] = mode;
   }
   g_shared[0] = mode;
   return sendCmd(cmd, g_shared, 1, true) == 0;
 }
 
+// Persist the currently-configured pin modes + I2C address to the module's
+// EEPROM (CMD_SAVEEEPROM, 0x1A). The module applies mode changes in place and
+// only writes EEPROM on this explicit command, so a redundant save (nothing
+// changed since the last save) is a harmless no-op on the board.
+void I2CmicroSD::savePINMode() {
+  sendCmd(MICROSDEXP_CMD_SAVEEEPROM, nullptr, 0, true);
+}
+
 bool I2CmicroSD::writePin(uint8_t pin, uint8_t value) {
   uint8_t cmd;
   switch (pin) {
-    case MODULE_PIN_PA5: cmd = MODULE_CMD_PA5_CONTROL; break;
-    case MODULE_PIN_PB2: cmd = MODULE_CMD_PB2_CONTROL; break;
-    case MODULE_PIN_PB3: cmd = MODULE_CMD_PB3_CONTROL; break;
+    case MICROSDEXP_PIN_PA5: cmd = MICROSDEXP_CMD_PA5_CONTROL; break;
+    case MICROSDEXP_PIN_PB2: cmd = MICROSDEXP_CMD_PB2_CONTROL; break;
+    case MICROSDEXP_PIN_PB3: cmd = MICROSDEXP_CMD_PB3_CONTROL; break;
     default:
-      _lastError = MODULE_INVALID;
+      _lastError = MICROSDEXP_INVALID;
       return false;
   }
   g_shared[0] = value;
@@ -788,7 +879,7 @@ bool I2CmicroSD::openAppend(const char *path) {
   _fileOpen = true;
   _readStarted = false;
   _written = 0;
-  _lastError = MODULE_OK;
+  _lastError = MICROSDEXP_OK;
   return true;
 }
 
@@ -797,13 +888,13 @@ bool I2CmicroSD::appendChunk(const uint8_t *data, size_t len) {
   StatusFrame before;
   uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
   if (!submitFilename(_appendPath)) return false;
-  if (sendCmd(MODULE_CMD_APPEND_FILE, data, len, true) != 0) return false;
+  if (sendCmd(MICROSDEXP_CMD_APPEND_FILE, data, len, true) != 0) return false;
   int err = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
   if (err != 0) {
-    _lastError = (err == -1) ? MODULE_TIMEOUT : MODULE_CARD_ERR;
+    _lastError = (err == -1) ? MICROSDEXP_TIMEOUT : MICROSDEXP_CARD_ERR;
     return false;
   }
-  _lastError = MODULE_OK;
+  _lastError = MICROSDEXP_OK;
   return true;
 }
 
@@ -816,7 +907,7 @@ bool I2CmicroSD::openWrite(const char *path) {
     uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
 
     I2C_BUS.beginTransmission(_addr);
-    I2C_BUS.write(MODULE_CMD_OPEN_WRITE);
+    I2C_BUS.write(MICROSDEXP_CMD_OPEN_WRITE);
     size_t i = 0;
     while (path[i] != '\0' && i < (size_t)(I2CMICROSD_PATH_MAX - 1)) {
       I2C_BUS.write((uint8_t)path[i]);
@@ -839,11 +930,11 @@ bool I2CmicroSD::openWrite(const char *path) {
       _written = 0;
       _fileOpen = true;
       _readStarted = false;
-      _lastError = MODULE_OK;
+      _lastError = MICROSDEXP_OK;
       return true;
     }
-    if (opErr == -1) _lastError = MODULE_TIMEOUT;
-    else _lastError = MODULE_OPEN_FAIL;
+    if (opErr == -1) _lastError = MICROSDEXP_TIMEOUT;
+    else _lastError = MICROSDEXP_OPEN_FAIL;
     delay(200);
   }
   _fileOpen = false;
@@ -859,7 +950,7 @@ bool I2CmicroSD::openRead(const char *path) {
     uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
 
     I2C_BUS.beginTransmission(_addr);
-    I2C_BUS.write(MODULE_CMD_OPEN_READ);
+    I2C_BUS.write(MICROSDEXP_CMD_OPEN_READ);
     size_t i = 0;
     while (path[i] != '\0' && i < (size_t)(I2CMICROSD_PATH_MAX - 1)) {
       I2C_BUS.write((uint8_t)path[i]);
@@ -876,17 +967,17 @@ bool I2CmicroSD::openRead(const char *path) {
     }
     int opErr = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
     if (opErr == 0) {
-      uint8_t rerr = sendCmd(MODULE_CMD_READ, nullptr, 0, true);
-      if (rerr != 0) _lastError = MODULE_NO_FILE;
+      uint8_t rerr = sendCmd(MICROSDEXP_CMD_READ, nullptr, 0, true);
+      if (rerr != 0) _lastError = MICROSDEXP_NO_FILE;
       _readStarted = true;
       _fileOpen = true;
       _written = 0;
       (void)readStatus(before);
       _baseWritten = before.result;
-      _lastError = MODULE_OK;
+      _lastError = MICROSDEXP_OK;
       return true;
     }
-    _lastError = (opErr == -1) ? MODULE_TIMEOUT : MODULE_OPEN_FAIL;
+    _lastError = (opErr == -1) ? MICROSDEXP_TIMEOUT : MICROSDEXP_OPEN_FAIL;
     delay(200);
   }
   _fileOpen = false;
@@ -903,27 +994,27 @@ bool I2CmicroSD::pushWriteBlock(const uint8_t *data, size_t len) {
       delay(_flowPollMs);
       continue;
     }
-    if (st.state == MODULE_ST_ERROR) {
-      _lastError = MODULE_CARD_ERR;
+    if (st.state == MICROSDEXP_ST_ERROR) {
+      _lastError = MICROSDEXP_CARD_ERR;
       return false;
     }
     if (st.rxFree < (uint16_t)len) {
       delay(_flowPollMs);
       continue;
     }
-    uint8_t err = sendCmd(MODULE_CMD_WRITE, data, len, true);
+    uint8_t err = sendCmd(MICROSDEXP_CMD_WRITE, data, len, true);
     if (err == 0) return true;
     // rxFree said space but NACKed (split across buffers / worker claimed one):
     // count and re-check flow control instead of sleeping blind.
     delay(1);
   }
-  _lastError = MODULE_TIMEOUT;
+  _lastError = MICROSDEXP_TIMEOUT;
   return false;
 }
 
 size_t I2CmicroSD::write(const uint8_t *buf, size_t len) {
   if (!buf || len == 0 || !_fileOpen) {
-    _lastError = MODULE_NO_FILE;
+    _lastError = MICROSDEXP_NO_FILE;
     return 0;
   }
   // Append mode: each ≤64 B chunk is one atomic legacy APPEND (0x04).
@@ -938,7 +1029,7 @@ size_t I2CmicroSD::write(const uint8_t *buf, size_t len) {
       off += chunk;
     }
     _written += (uint32_t)off;
-    _lastError = MODULE_OK;
+    _lastError = MICROSDEXP_OK;
     return off;
   }
   size_t off = 0;
@@ -951,7 +1042,7 @@ size_t I2CmicroSD::write(const uint8_t *buf, size_t len) {
     off += chunk;
   }
   _written += (uint32_t)off;
-  _lastError = MODULE_OK;
+  _lastError = MICROSDEXP_OK;
   return off;
 }
 
@@ -959,11 +1050,11 @@ size_t I2CmicroSD::write(const uint8_t *buf, size_t len) {
 // Ends on requested length, COMPLETE (EOF), or ERROR.
 size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
   if (!buf || len == 0 || !_fileOpen) {
-    if (!_fileOpen) _lastError = MODULE_NO_FILE;
+    if (!_fileOpen) _lastError = MICROSDEXP_NO_FILE;
     return 0;
   }
   if (_appendMode) {
-    _lastError = MODULE_INVALID;  // append handle is write-only
+    _lastError = MICROSDEXP_INVALID;  // append handle is write-only
     return 0;
   }
   size_t got = 0;
@@ -971,7 +1062,7 @@ size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
   uint32_t limit = scaleTimeout(I2CMICROSD_COMMIT_TIMEOUT_MS);
   while (got < len) {
     if ((millis() - start) >= limit) {
-      _lastError = MODULE_TIMEOUT;
+      _lastError = MICROSDEXP_TIMEOUT;
       return got;
     }
     StatusFrame st;
@@ -979,43 +1070,37 @@ size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
       delay(_pollMs);
       continue;
     }
-    if (st.state == MODULE_ST_ERROR) {
-      _lastError = MODULE_CARD_ERR;
+    if (st.state == MICROSDEXP_ST_ERROR) {
+      _lastError = MICROSDEXP_CARD_ERR;
       return got;
     }
     if (st.txAvail > 0) {
-      uint8_t err = sendCmd(MODULE_CMD_READ, nullptr, 0, false);
+      uint8_t err = sendCmd(MICROSDEXP_CMD_READ, nullptr, 0, false);
       if (err != 0) {
-        _lastError = MODULE_CARD_ERR;
+        _lastError = MICROSDEXP_CARD_ERR;
         return got;
       }
       size_t want = st.txAvail;
       size_t remain = len - got;
       if (want > remain) want = remain;
-      // v18.8.21 protocol: STATUS txAvail now reports the total staged in both
-      // ping-pong buffers (up to 256), not just the oldest (up to 128). This
-      // reference drain keeps 128-byte chunks so it stays safe on hosts with a
-      // default-size Wire receive buffer (requestFrom() clamps to bufferSize
-      // and would fail on a 256-byte ask). A host that enlarges its buffer can
-      // drain 256 per command for the throughput win.
-      if (want > 128) want = 128;
-#if defined(__AVR__) && !defined(Tinyi2cStorage)
-      // AVR receive buffer is 32 bytes. One CMD_READ drains one 32-B
-      // transaction; a STOP after 32 bytes discards the rest of the
-      // 128-B module block, so never ask for more than 32 per command.
-      if (want > 32) want = 32;
-#endif
+      // v18.8.21 protocol: STATUS txAvail reports the total staged in both
+      // ping-pong buffers (up to 256), not just the oldest (up to 128).
+      // Cap each drain at the configured chunk so the host's Wire receive
+      // buffer (requestFrom() clamps to bufferSize, default 128) can hold it.
+      // Raise with setReadChunkBytes() after enlarging that buffer; the
+      // config header keeps AVR/Tiny at 32/16 regardless.
+      if (want > _readChunk) want = _readChunk;
       if (want == 0) continue;
       size_t n = receiveBytes(buf + got, want);
       got += n;
       continue;
     }
-    if (st.state == MODULE_ST_COMPLETE) {
+    if (st.state == MICROSDEXP_ST_COMPLETE) {
       break;  // EOF
     }
     delay(_pollMs);
   }
-  _lastError = MODULE_OK;
+  _lastError = MICROSDEXP_OK;
   _written = (uint32_t)got;
   return got;
 }
@@ -1027,7 +1112,7 @@ bool I2CmicroSD::sync() {
   // Wait until every pushed byte is committed (result >= base + written).
   uint32_t target = _baseWritten + _written;
   bool ok = waitForCommitted(target, I2CMICROSD_COMMIT_TIMEOUT_MS);
-  _lastError = ok ? MODULE_OK : MODULE_TIMEOUT;
+  _lastError = ok ? MICROSDEXP_OK : MICROSDEXP_TIMEOUT;
   return ok;
 }
 
@@ -1038,15 +1123,15 @@ bool I2CmicroSD::close() {
     _fileOpen = false;
     _appendMode = false;
     _readStarted = false;
-    _lastError = MODULE_OK;
+    _lastError = MICROSDEXP_OK;
     return true;
   }
   bool ok = sync();
   StatusFrame st;
   uint8_t db = readStatus(st) ? st.opDone : 0;
-  uint8_t err = sendCmd(MODULE_CMD_CLOSE_FLUSH, nullptr, 0, true);
+  uint8_t err = sendCmd(MICROSDEXP_CMD_CLOSE_FLUSH, nullptr, 0, true);
   if (err != 0) {
-    _lastError = MODULE_CARD_ERR;
+    _lastError = MICROSDEXP_CARD_ERR;
     _fileOpen = false;
     _readStarted = false;
     return false;
@@ -1055,10 +1140,10 @@ bool I2CmicroSD::close() {
   _fileOpen = false;
   _readStarted = false;
   if (cw != 0) {
-    _lastError = (cw == -1) ? MODULE_TIMEOUT : MODULE_CARD_ERR;
+    _lastError = (cw == -1) ? MICROSDEXP_TIMEOUT : MICROSDEXP_CARD_ERR;
     ok = false;
   } else {
-    _lastError = MODULE_OK;
+    _lastError = MICROSDEXP_OK;
   }
   return ok;
 }
@@ -1090,32 +1175,32 @@ extern "C" File *openFile(I2CmicroSD *b, const char *path, const char *mode) {
   gActiveFile._pad = 0;
   gActiveFile.len = 0;
   gActiveFile.dummy = 0;
-  gActiveFile.module = b;
+  gActiveFile.microSDexp = b;
   return &gActiveFile;
 }
 
 extern "C" size_t fileWrite(File *f, const uint8_t *buf, size_t len) {
-  if (!f || !f->open || !f->module) return 0;
-  size_t n = f->module->write(buf, len);
-  f->error = (n == len) ? 0 : (uint8_t)f->module->lastError();
+  if (!f || !f->open || !f->microSDexp) return 0;
+  size_t n = f->microSDexp->write(buf, len);
+  f->error = (n == len) ? 0 : (uint8_t)f->microSDexp->lastError();
   return n;
 }
 
 extern "C" size_t fileRead(File *f, uint8_t *buf, size_t len) {
-  if (!f || !f->open || !f->module) return 0;
-  size_t n = f->module->read(buf, len);
-  f->error = (uint8_t)f->module->lastError();
+  if (!f || !f->open || !f->microSDexp) return 0;
+  size_t n = f->microSDexp->read(buf, len);
+  f->error = (uint8_t)f->microSDexp->lastError();
   return n;
 }
 
 extern "C" bool fileSync(File *f) {
-  if (!f || !f->open || !f->module) return false;
-  return f->module->sync();
+  if (!f || !f->open || !f->microSDexp) return false;
+  return f->microSDexp->sync();
 }
 
 extern "C" bool fileClose(File *f) {
-  if (!f || !f->open || !f->module) return false;
-  bool ok = f->module->close();
+  if (!f || !f->open || !f->microSDexp) return false;
+  bool ok = f->microSDexp->close();
   f->open = 0;
   return ok;
 }

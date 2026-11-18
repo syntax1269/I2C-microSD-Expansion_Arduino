@@ -33,25 +33,25 @@ actually committed to the card — no surprises on power-off.
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CmicroSD module;
+I2CmicroSD microSDexp;
 
 void setup() {
   Serial.begin(115200);
   Wire.begin();        // sketch owns the bus pins
-  if (!module.begin(0x6E, 400000)) {
-    Serial.println(F("module not found"));
+  if (!microSDexp.begin(0x6E, 400000)) {
+    Serial.println(F("microSD expansion not found"));
     return;
   }
 
   // Write a file
-  File *w = openFile(&module, "HELLO.TXT", "w");
+  File *w = openFile(&microSDexp, "HELLO.TXT", "w");
   if (w) {
     fileWrite(w, (const uint8_t *)"HELLO-WORLD", 11);
     fileClose(w);
   }
 
   // Read it back
-  File *r = openFile(&module, "HELLO.TXT", "r");
+  File *r = openFile(&microSDexp, "HELLO.TXT", "r");
   if (r) {
     uint8_t buf[32] = {0};
     size_t n = fileRead(r, buf, sizeof(buf));
@@ -111,7 +111,7 @@ Details and the pinout: `docs/wiring.md`.
 Probe the module on the I²C bus. Returns `true` when the module responds.
 
 ```cpp
-if (!module.begin(0x6E, 400000)) { /* handle error */ }
+if (!microSDexp.begin(0x6E, 400000)) { /* handle error */ }
 ```
 
 ### `setPollInterval(ms)`
@@ -124,9 +124,9 @@ Open a file for write (create/truncate), read, or append. Returns `true` on
 success. Only one file may be open at a time.
 
 ```cpp
-module.openWrite("data.log");
-module.openRead("config.txt");
-module.openAppend("log.csv");   // each write() is atomic
+microSDexp.openWrite("data.log");
+microSDexp.openRead("config.txt");
+microSDexp.openAppend("log.csv");   // each write() is atomic
 ```
 
 ### `write(buf, len)` / `read(buf, len)`
@@ -136,10 +136,10 @@ Returns the number of bytes transferred.
 
 ```cpp
 uint8_t payload[] = {1, 2, 3, 4, 5};
-module.write(payload, sizeof(payload));
+microSDexp.write(payload, sizeof(payload));
 
 uint8_t buf[64];
-size_t got = module.read(buf, sizeof(buf));
+size_t got = microSDexp.read(buf, sizeof(buf));
 ```
 
 ### `sync()` / `close()`
@@ -148,8 +148,8 @@ size_t got = module.read(buf, sizeof(buf));
 `close()` closes the file (and syncs if writing).
 
 ```cpp
-module.sync();
-module.close();
+microSDexp.sync();
+microSDexp.close();
 ```
 
 ### `exists(path)` / `fileSize(path)` / `isDirectory(path)`
@@ -157,9 +157,9 @@ module.close();
 Query the card without opening a file.
 
 ```cpp
-if (module.exists("data.bin")) {
-  uint32_t sz = module.fileSize("data.bin");
-  if (!module.isDirectory("data.bin")) { /* it's a file */ }
+if (microSDexp.exists("data.bin")) {
+  uint32_t sz = microSDexp.fileSize("data.bin");
+  if (!microSDexp.isDirectory("data.bin")) { /* it's a file */ }
 }
 ```
 
@@ -168,8 +168,8 @@ if (module.exists("data.bin")) {
 Create directories, remove empty directories, or delete files.
 
 ```cpp
-module.mkdir("logs");
-module.remove("temp.tmp");
+microSDexp.mkdir("logs");
+microSDexp.remove("temp.tmp");
 ```
 
 ### `listDir(path, entries, maxEntries)`
@@ -178,7 +178,7 @@ List a directory. Fills an array of `DirEntry` (name, size, isDir).
 
 ```cpp
 DirEntry entries[16];
-uint8_t n = module.listDir("/", entries, 16);
+uint8_t n = microSDexp.listDir("/", entries, 16);
 for (uint8_t i = 0; i < n; i++) {
   Serial.print(entries[i].isDir ? F("D ") : F("F "));
   Serial.print(entries[i].name);
@@ -193,25 +193,43 @@ Read module status and card information.
 
 ```cpp
 char ver[16];
-module.version(ver, sizeof(ver));   // e.g. "18.8.19"
+microSDexp.version(ver, sizeof(ver));   // e.g. "18.8.19"
 
-uint16_t temp = module.temperatureK();
-uint16_t adc  = module.adcPA5();    // 0xFFFF when not available
+uint16_t temp = microSDexp.temperatureK();
+uint16_t adc  = microSDexp.adcPA5();    // 0xFFFF when not available
 
 CardInfo info;
-module.cardInfo(&info);   // mounted, FAT type, sectors, free clusters
+microSDexp.cardInfo(&info);   // mounted, FAT type, sectors, free clusters
 ```
 
 ### `setPinMode(pin, mode)` / `writePin(pin, value)`
 
-Control one of the module's expansion pins: `MODULE_PIN_PA5` (pin 1),
-`MODULE_PIN_PB2` or `MODULE_PIN_PB3`. Mode `0` is digital output; other mode
-values are forwarded to the module unchanged. A mode change queues an EEPROM
-write on the module, so allow ~150 ms before the next command.
+Control one of the module's expansion pins: `MICROSDEXP_PIN_PA5` (pin 1),
+`MICROSDEXP_PIN_PB2` or `MICROSDEXP_PIN_PB3`. Mode `0` is digital output; other mode
+values are forwarded to the module unchanged. The mode takes effect immediately
+in RAM only — the module never writes EEPROM on a mode change. Change modes as
+much as you like and call `savePINMode()` once when the configuration is final.
 
 ```cpp
-module.setPinMode(MODULE_PIN_PB2, 0);
-module.writePin(MODULE_PIN_PB2, 1);
+microSDexp.setPinMode(MICROSDEXP_PIN_PB2, 0);
+microSDexp.writePin(MICROSDEXP_PIN_PB2, 1);
+```
+
+### `savePINMode()`
+
+Persist the currently configured expansion-pin modes and the I²C address to the
+module's EEPROM so they survive a reset or power loss. Sends
+`MICROSDEXP_CMD_SAVEEEPROM` (`0x1A`, STOP only, no payload); each mode already took
+effect in RAM via `setPinMode()`, so this is the one moment the config sticks.
+It is **explicit only** — nothing auto-persists on a mode change, so a redundant
+call (nothing changed since the last save) is a no-op on the module. When the
+pin modes and address are final, call `savePINMode()` once at teardown:
+
+```cpp
+microSDexp.setPinMode(MICROSDEXP_PIN_PB2, 0);
+microSDexp.writePin(MICROSDEXP_PIN_PB2, 1);
+...
+microSDexp.savePINMode();   // config is final: write it to EEPROM
 ```
 
 ### `showNeoPixels(pin, grb, pixelCount)`
@@ -226,9 +244,9 @@ strip[0] = 0;    // G
 strip[1] = 40;   // R
 strip[2] = 0;    // B
 
-module.setPinMode(MODULE_PIN_PA5, 0);   // required: digital output
-module.bitbangClear();                  // drop any longer earlier frame
-module.showNeoPixels(MODULE_PIN_PA5, strip, 8);
+microSDexp.setPinMode(MICROSDEXP_PIN_PA5, 0);   // required: digital output
+microSDexp.bitbangClear();                  // drop any longer earlier frame
+microSDexp.showNeoPixels(MICROSDEXP_PIN_PA5, strip, 8);
 delay(2 + (8 * 32) / 1000);             // frame is clocked out after the ACK
 ```
 
@@ -249,8 +267,8 @@ Frame limit: the module's workspace is 256 bytes, so a frame is at most
 The engine underneath `showNeoPixels`, for custom profiles and scripts.
 `bitbangBuffer()` splits long payloads into bus-sized workspace writes
 (`I2CMICROSD_BITBANG_MAX`: 12 B on TinyWireM, 26 B on AVR `Wire`, 120 B
-elsewhere). Profiles: `MODULE_BITBANG_PROFILE_NEOPIXEL` (0x01) and
-`MODULE_BITBANG_PROFILE_SCRIPT` (0x02). The script profile plays a token
+elsewhere). Profiles: `MICROSDEXP_BITBANG_PROFILE_NEOPIXEL` (0x01) and
+`MICROSDEXP_BITBANG_PROFILE_SCRIPT` (0x02). The script profile plays a token
 program on the module itself (SET_HIGH, SET_LOW, DELAY_US, DELAY_MS,
 LOOP_GOTO) with interrupts masked; see `examples/BitBangScript/` and
 `docs/protocol.md`.
@@ -261,9 +279,9 @@ static const uint8_t blink[] = {
   0x02, 0x04, 200,   // SET_LOW,  DELAY_MS 200
   0x05, 0x00, 5,     // LOOP_GOTO target 0, five passes
 };
-module.bitbangSetMode(MODULE_PIN_PA5);
-module.bitbangBuffer(0, blink, sizeof(blink));
-module.bitbangExecute(MODULE_BITBANG_PROFILE_SCRIPT);
+microSDexp.bitbangSetMode(MICROSDEXP_PIN_PA5);
+microSDexp.bitbangBuffer(0, blink, sizeof(blink));
+microSDexp.bitbangExecute(MICROSDEXP_BITBANG_PROFILE_SCRIPT);
 delay(2100);         // the module is playing it: keep the bus quiet
 ```
 
@@ -276,8 +294,8 @@ Set the module clock, reboot the module, or format the card (destructive).
 Check the last error code or whether a file is currently open.
 
 ```cpp
-if (module.lastError() != MODULE_OK) { /* handle */ }
-if (module.fileOpen()) { module.close(); }
+if (microSDexp.lastError() != MICROSDEXP_OK) { /* handle */ }
+if (microSDexp.fileOpen()) { microSDexp.close(); }
 ```
 
 ### `readStatus(status)` / `waitForOpComplete(doneBefore, ms)` / `waitForCommitted(target, ms)`
@@ -288,7 +306,7 @@ wait on the module's `opDone` counter / committed byte total yourself.
 ### C-style file API
 
 ```cpp
-File *f = openFile(&module, "TEST.TXT", "w");
+File *f = openFile(&microSDexp, "TEST.TXT", "w");
 fileWrite(f, buf, len);
 fileClose(f);
 ```
@@ -311,15 +329,15 @@ long frame or script across as many writes as needed.
 
 | Code | Meaning |
 |---|---|
-| `MODULE_OK` | No error |
-| `MODULE_NO_MODULE` | module not responding |
-| `MODULE_NO_FILE` | No file open |
-| `MODULE_OPEN_FAIL` | Open rejected |
-| `MODULE_CARD_ERR` | Card/filesystem error |
-| `MODULE_QUEUE_FULL` | module queue full |
-| `MODULE_INVALID` | Bad argument |
-| `MODULE_OVERFLOW` | module buffers full |
-| `MODULE_TIMEOUT` | Operation timed out |
+| `MICROSDEXP_OK` | No error |
+| `MICROSDEXP_NO_MODULE` | module not responding |
+| `MICROSDEXP_NO_FILE` | No file open |
+| `MICROSDEXP_OPEN_FAIL` | Open rejected |
+| `MICROSDEXP_CARD_ERR` | Card/filesystem error |
+| `MICROSDEXP_QUEUE_FULL` | module queue full |
+| `MICROSDEXP_INVALID` | Bad argument |
+| `MICROSDEXP_OVERFLOW` | module buffers full |
+| `MICROSDEXP_TIMEOUT` | Operation timed out |
 
 ## 8. Performance (measured)
 
@@ -554,8 +572,8 @@ instructions.
 |---|---|---|
 | `begin()` returns false | Wrong address, no common GND, mixed 3.3 V/5 V | Check `0x6E` with an I²C scanner; use 3.3 V *or* 5 V, not both |
 | Small file OK, large file truncates | Power brown-out under SD write load | Power from 5 V *or* 3.3 V (one only); never double-power |
-| `lastError() == MODULE_TIMEOUT` | Bus too slow for the operation | Lower speed to 100/400 kHz, or increase timeout |
-| `MODULE_OVERFLOW` | Writes faster than the module can commit | Slow down; the library flow-paces automatically |
+| `lastError() == MICROSDEXP_TIMEOUT` | Bus too slow for the operation | Lower speed to 100/400 kHz, or increase timeout |
+| `MICROSDEXP_OVERFLOW` | Writes faster than the module can commit | Slow down; the library flow-paces automatically |
 | Card not mounted | exFAT card, or card not formatted | Reformat to FAT16/FAT32 on a PC |
 | Strip stays dark | Pin not a digital output, or wrong data pin | `setPinMode(pin, 0)` first; check the strip's DIN is on that pin |
 | Last pixels show an old colour | A command reached the module mid-frame | Wait a frame time after `showNeoPixels()` before the next I²C call |

@@ -3,12 +3,12 @@
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CmicroSD module;
+I2CmicroSD microSDexp;
 
 void setup() {
   Serial.begin(115200);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!module.begin(0x6E, 400000)) {
+  if (!microSDexp.begin(0x6E, 400000)) {
     Serial.println(F("FileSizeCheck: begin FAILED"));
     return;
   }
@@ -17,7 +17,7 @@ void setup() {
   const uint8_t p1[] = {'H','E','L','L','O','-','1','2','3','4'};
   const uint8_t p2[] = {'+','A','P','P','E','N','D'};
 
-  File *w = openFile(&module, path, "w");
+  File *w = openFile(&microSDexp, path, "w");
   if (!w) {
     Serial.println(F("open \"w\" FAILED"));
     return;
@@ -25,7 +25,7 @@ void setup() {
   fileWrite(w, p1, sizeof(p1));
   fileClose(w);
 
-  File *a = openFile(&module, path, "a");
+  File *a = openFile(&microSDexp, path, "a");
   if (!a) {
     Serial.println(F("open \"a\" FAILED"));
     return;
@@ -33,7 +33,7 @@ void setup() {
   fileWrite(a, p2, sizeof(p2));
   fileClose(a);
 
-  uint32_t sz = module.fileSize(path);
+  uint32_t sz = microSDexp.fileSize(path);
   char b[64];
   snprintf(b, sizeof(b), "FILE_SIZE=%lu (expect %lu)",
            (unsigned long)sz, (unsigned long)(sizeof(p1) + sizeof(p2)));
@@ -43,7 +43,7 @@ void setup() {
     return;
   }
 
-  File *r = openFile(&module, path, "r");
+  File *r = openFile(&microSDexp, path, "r");
   if (!r) {
     Serial.println(F("open \"r\" FAILED"));
     return;

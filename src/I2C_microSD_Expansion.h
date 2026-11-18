@@ -18,16 +18,16 @@ typedef CardInfoFrame CardInfo;
 
 // Normalized error codes returned by lastError().
 typedef enum {
-  MODULE_OK = 0,          // No error
-  MODULE_NO_MODULE,       // module not responding on I2C
-  MODULE_NO_FILE,         // No file open for read/write
-  MODULE_OPEN_FAIL,       // File open was rejected
-  MODULE_CARD_ERR,        // SD card or filesystem error
-  MODULE_QUEUE_FULL,      // module request queue full
-  MODULE_INVALID,         // Invalid argument (bad path, etc.)
-  MODULE_OVERFLOW,        // module RX buffers full
-  MODULE_TIMEOUT          // Operation timed out
-} ModuleError;
+  MICROSDEXP_OK = 0,          // No error
+  MICROSDEXP_NO_MODULE,       // module not responding on I2C
+  MICROSDEXP_NO_FILE,         // No file open for read/write
+  MICROSDEXP_OPEN_FAIL,       // File open was rejected
+  MICROSDEXP_CARD_ERR,        // SD card or filesystem error
+  MICROSDEXP_QUEUE_FULL,      // module request queue full
+  MICROSDEXP_INVALID,         // Invalid argument (bad path, etc.)
+  MICROSDEXP_OVERFLOW,        // module RX buffers full
+  MICROSDEXP_TIMEOUT          // Operation timed out
+} MicroSDExpError;
 
 // Main host class. One instance per module on the I2C bus.
 class I2CmicroSD {
@@ -38,6 +38,12 @@ class I2CmicroSD {
   // Returns true when the module answers STATUS.
   bool begin(uint8_t address = I2CMICROSD_DEFAULT_ADDRESS, uint32_t clockHz = 400000);
   void setPollInterval(uint16_t ms);
+  // Bytes requested per READ drain, clamped to 1..I2CMICROSD_READ_CHUNK_MAX.
+  // Raise to 256 only after the host Wire receive buffer is enlarged
+  // (e.g. Wire.setBufferSize(256) before Wire.begin()) and the caller's
+  // buffer holds a full chunk. Defaults to I2CMICROSD_READ_CHUNK_BYTES.
+  void setReadChunkBytes(size_t n);
+  size_t readChunkBytes() const;
 
   // ---- Low-level transport (advanced use) ----
   bool readStatus(StatusFrame &out);
@@ -66,6 +72,8 @@ class I2CmicroSD {
   bool isDirectory(const char *path);                 // true if path is a dir
   uint8_t listDir(const char *path, DirEntry *out, uint8_t outCap); // list dir
   uint8_t version(char *buf, uint8_t buflen);         // module version string
+  uint8_t firmwareBanner(char *buf, uint8_t buflen);  // full CMD_VERSION answer (banner on >=18.8)
+  uint32_t firmwareClockHz();                         // measured clock from banner (0 when absent)
   uint16_t temperatureK();                            // die temperature raw
   uint16_t adcPA5();                                  // PA5 ADC raw (0xFFFF = n/a)
   bool cardInfo(CardInfo *out);                       // card/volume snapshot
@@ -89,7 +97,16 @@ class I2CmicroSD {
   bool setPinMode(uint8_t pin, uint8_t mode);
   bool writePin(uint8_t pin, uint8_t value);
 
-  ModuleError lastError() const;
+  // Persist the current expansion-pin modes + I2C address to the module's
+  // EEPROM. Pin modes take effect immediately via setPinMode() (in RAM only);
+  // this writes them to EEPROM so they survive a power loss / reset. The
+  // command is explicit-only: the library never persists on its own, so call
+  // savePINMode() once when configuration is final (e.g. at teardown) to avoid
+  // wearing the EEPROM on dev-loop churn. A redundant call is a no-op when
+  // nothing changed since the last save.
+  void savePINMode();
+
+  MicroSDExpError lastError() const;
   bool fileOpen() const;
 
  private:
@@ -97,7 +114,8 @@ class I2CmicroSD {
   uint32_t _sclHz;
   uint16_t _pollMs;
   uint16_t _flowPollMs;
-  ModuleError _lastError;
+  size_t   _readChunk;
+  MicroSDExpError _lastError;
   bool _fileOpen;
   bool _appendMode;
   bool _readStarted;
@@ -107,11 +125,15 @@ class I2CmicroSD {
   uint32_t _written;
   uint32_t _lastActiveMs;
   char _appendPath[I2CMICROSD_PATH_MAX];
+  // Last mode applied per expansion pin (0xFF = "none yet"), so a redundant
+  // setPinMode(pin, same) is a library-side no-op: no bus transaction, no
+  // module EEPROM write. Indexed by MICROSDEXP_PIN_* value.
+  uint8_t _pinLastMode[8];
 
   uint8_t sendCmd(uint8_t cmd, const uint8_t *data, size_t len, bool stop);
   size_t receiveBytes(uint8_t *buf, size_t len);
   uint32_t scaleTimeout(uint32_t base) const;
-  ModuleError normalizeWire(uint8_t wireErr) const;
+  MicroSDExpError normalizeWire(uint8_t wireErr) const;
   bool barrierCloseFlush();
   void barrierIfGap();
   bool pushWriteBlock(const uint8_t *data, size_t len);
@@ -122,16 +144,16 @@ class I2CmicroSD {
 };
 
 // File handle returned by openFile(). One open file at a time.
-struct ModuleFile {
+struct MicroSDExpFile {
   uint8_t  open;
   uint8_t  error;
   uint8_t  mode;  // 0 = "r", 1 = "w", 2 = "a"
   uint8_t  _pad;
   uint16_t len;
   int8_t   dummy;  // alignment padding
-  I2CmicroSD *module;
+  I2CmicroSD *microSDexp;
 };
-typedef ModuleFile File;
+typedef MicroSDExpFile File;
 
 // C-style file API (mirrors Arduino File pattern).
 extern "C" {

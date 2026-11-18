@@ -3,7 +3,7 @@
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
-I2CmicroSD module;
+I2CmicroSD microSDexp;
 
 static uint32_t crc32_begin() {
   return 0xFFFFFFFFUL;
@@ -28,7 +28,7 @@ void setup() {
   Serial.begin(115200);
   // Library begin() owns Wire.begin() (+ setClock). ESP32 defaults to SDA21/SCL22.
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)
-  if (!module.begin(0x6E, 1000000)) {
+  if (!microSDexp.begin(0x6E, 1000000)) {
     Serial.println(F("RoundTrip64K: begin FAILED"));
     return;
   }
@@ -37,7 +37,7 @@ void setup() {
   const char *path = "LibRT64K.BIN";
 
   // ---- WRITE ----
-  if (!module.openWrite(path)) {
+  if (!microSDexp.openWrite(path)) {
     Serial.println(F("RoundTrip64K: OPEN_WRITE FAILED"));
     return;
   }
@@ -47,7 +47,7 @@ void setup() {
   while (sent < kBytes) {
     size_t n = (kBytes - sent) > sizeof(chunk) ? sizeof(chunk) : (kBytes - sent);
     for (size_t i = 0; i < n; i++) chunk[i] = (uint8_t)(((sent + i) * 7 + 3) & 0xFF);
-    size_t w = module.write(chunk, n);
+    size_t w = microSDexp.write(chunk, n);
     if (w != n) {
       char b[72];
       snprintf(b, sizeof(b), "RoundTrip64K: WRITE short at %lu (%lu/%lu)",
@@ -59,12 +59,12 @@ void setup() {
   }
   uint32_t acceptMs = millis() - t0;
   // Wait for the 64 KB to be committed (result latch), then close.
-  // module.sync() polls commit progress; timeout is clock-scaled.
-  if (!module.sync()) {
+  // microSDexp.sync() polls commit progress; timeout is clock-scaled.
+  if (!microSDexp.sync()) {
     Serial.println(F("RoundTrip64K: sync/commit FAILED"));
     return;
   }
-  if (!module.close()) {
+  if (!microSDexp.close()) {
     Serial.println(F("RoundTrip64K: CLOSE FAILED"));
     return;
   }
@@ -76,7 +76,7 @@ void setup() {
   }
 
   // ---- READ + CRC ----
-  if (!module.openRead(path)) {
+  if (!microSDexp.openRead(path)) {
     Serial.println(F("RoundTrip64K: OPEN_READ FAILED"));
     return;
   }
@@ -90,10 +90,10 @@ void setup() {
   // Read until we have kBytes or the module says COMPLETE.
   while (received < kBytes && (millis() - t1) < 60000) {
     size_t want = (kBytes - received) > sizeof(buf) ? sizeof(buf) : (kBytes - received);
-    size_t n = module.read(buf, want);
+    size_t n = microSDexp.read(buf, want);
     if (n == 0) {
       StatusFrame st;
-      if (module.readStatus(st) && st.state == MODULE_ST_COMPLETE) {
+      if (microSDexp.readStatus(st) && st.state == MICROSDEXP_ST_COMPLETE) {
         sawEof = true;
         break;
       }
@@ -111,7 +111,7 @@ void setup() {
     received += (uint32_t)n;
   }
   uint32_t actualHash = crc32_end(c);
-  module.close();
+  microSDexp.close();
 
   {
     char b[96];
