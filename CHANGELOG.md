@@ -5,6 +5,27 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.32] - 2026-11-18
+
+### Fixed
+
+- **`setPinMode()` dedup cache could stick after a failed send.** The cache was
+  written *before* `sendCmd()`, so a NACK (bit-bang engine busy, bus glitch, or
+  module rebooting) left it claiming the mode had been applied; every later call
+  with the same mode was then silently skipped and the pin could stay
+  misconfigured indefinitely. The cache is now updated only after a confirmed
+  ACK, and `begin()` clears all eight entries so a re-begin after a module power
+  cycle re-applies modes from scratch.
+- **Global `File` typedef collided with `SD.h` / `FS.h`.** `openFile()` now
+  returns `MicroSDExpFile *` and the C-style helpers (`fileWrite`, `fileRead`,
+  `fileSync`, `fileClose`) take `MicroSDExpFile *` directly; no global `File`
+  alias is declared. All shipped examples and tests were updated.
+- **Pull-up guidance contradiction.** The WebSDModule example claimed no
+  pull-ups were fitted and to use host internal ones, contradicting the README
+  and wiring guide. Docs and examples now give one rule: 3.3 kΩ pull-ups are
+  fitted on the module; cut the underside trace only if the host also supplies
+  pull-ups.
+
 ## [0.1.31] - 2026-11-18
 
 ### Fixed

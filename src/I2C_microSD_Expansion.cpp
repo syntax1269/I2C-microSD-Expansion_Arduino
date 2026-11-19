@@ -157,6 +157,12 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
   _addr = address;
   _sclHz = clockHz;
 
+  // A re-begin may follow a module power cycle or reconnect: the module's RAM
+  // pin modes are unknown again, so invalidate the dedup cache.
+  for (int i = 0; i < 8; i++) {
+    _pinLastMode[i] = 0xFF;
+  }
+
   if (!_wireBegun) {
     // Pin selection is owned by the sketch: call Wire.begin(sda,scl) before
     // microSDexp.begin() on boards that differ from the core defaults (e.g.
@@ -835,11 +841,14 @@ bool I2CmicroSD::setPinMode(uint8_t pin, uint8_t mode) {
   if ((pin < 8) && (_pinLastMode[pin] == mode)) {
     return true;
   }
+  g_shared[0] = mode;
+  if (sendCmd(cmd, g_shared, 1, true) != 0) return false;
+  // Cache only a confirmed ACK. A NACK (busy bit-bang engine, bus glitch,
+  // module rebooting) must leave the cache alone so the next call retries.
   if (pin < 8) {
     _pinLastMode[pin] = mode;
   }
-  g_shared[0] = mode;
-  return sendCmd(cmd, g_shared, 1, true) == 0;
+  return true;
 }
 
 // Persist the currently-configured pin modes + I2C address to the module's
