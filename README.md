@@ -605,6 +605,12 @@ instructions.
 | Strip stays dark | Pin not a digital output, or wrong data pin | `setPinMode(pin, 0)` first; check the strip's DIN is on that pin |
 | Last pixels show an old colour | A command reached the module mid-frame | Wait a frame time after `showNeoPixels()` before the next I²C call |
 
+## 12. Documentation
+
+Full API documentation is published at https://i2c-microsd-expansion.readthedocs.io/ and can be built locally with Sphinx from docs/.
+
+---
+
 ## 11. License
 
 MIT. Not affiliated with the SD Association.
