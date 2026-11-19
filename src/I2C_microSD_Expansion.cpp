@@ -467,27 +467,51 @@ bool I2CmicroSD::remove(const char *path) {
 }
 #endif
 
-bool I2CmicroSD::exists(const char *path) {
+bool I2CmicroSD::exists(const char *path, bool *out) {
+  if (out) *out = false;
   if (!validPath(path)) return false;
   uint32_t res = 0;
   if (legacyOp(MICROSDEXP_CMD_FILE_EXISTS, path, &res) != 0) return false;
-  return res == 1;
+  if (out) *out = (res == 1);
+  return true;
+}
+
+bool I2CmicroSD::exists(const char *path) {
+  bool found = false;
+  (void)exists(path, &found);
+  return found;
 }
 
 #ifndef Tinyi2cStorage
-bool I2CmicroSD::isDirectory(const char *path) {
+bool I2CmicroSD::isDirectory(const char *path, bool *out) {
+  if (out) *out = false;
   if (!validPath(path)) return false;
   uint32_t res = 0;
   if (legacyOp(MICROSDEXP_CMD_IS_DIRECTORY, path, &res) != 0) return false;
-  return res == 1;
+  if (out) *out = (res == 1);
+  return true;
+}
+
+bool I2CmicroSD::isDirectory(const char *path) {
+  bool isdir = false;
+  (void)isDirectory(path, &isdir);
+  return isdir;
 }
 #endif
 
-uint32_t I2CmicroSD::fileSize(const char *path) {
-  if (!validPath(path)) return 0;
+bool I2CmicroSD::fileSize(const char *path, uint32_t *out) {
+  if (out) *out = 0;
+  if (!validPath(path)) return false;
   uint32_t res = 0;
-  if (legacyOp(MICROSDEXP_CMD_FILE_SIZE, path, &res) != 0) return 0;
-  return res;
+  if (legacyOp(MICROSDEXP_CMD_FILE_SIZE, path, &res) != 0) return false;
+  if (out) *out = res;
+  return true;
+}
+
+uint32_t I2CmicroSD::fileSize(const char *path) {
+  uint32_t size = 0;
+  (void)fileSize(path, &size);
+  return size;
 }
 
 #if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)

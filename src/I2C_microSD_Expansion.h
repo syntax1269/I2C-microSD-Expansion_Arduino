@@ -117,10 +117,16 @@ class I2CmicroSD {
   bool remove(const char *path);      // delete file
 #endif
   bool exists(const char *path);      // true if path exists
+  // Checked variant: return true only when the command succeeded; the answer
+  // is written through `out`. Use when "not found" must be distinct from an
+  // I2C/card error. The one-argument form keeps its sentinel behavior.
+  bool exists(const char *path, bool *out);
   uint32_t fileSize(const char *path); // size in bytes, 0 if not found
+  bool fileSize(const char *path, uint32_t *out);  // checked variant
 
 #if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
   bool isDirectory(const char *path);                 // true if path is a dir
+  bool isDirectory(const char *path, bool *out);      // checked variant
   // List a directory into `out` (max `outCap` entries). A return value equal
   // to `outCap` means POSSIBLY TRUNCATED, not an exact fit — raise outCap or
   // page through the directory when you need to know.
@@ -136,6 +142,7 @@ class I2CmicroSD {
   bool format(uint8_t mode = 0);                      // format card (destructive)
 #elif defined(I2CSDMODULE_MINIMAL)
   bool isDirectory(const char *path);
+  bool isDirectory(const char *path, bool *out);
 #endif
 
   // ---- NeoPixel (WS2812B) output ----
@@ -161,6 +168,7 @@ class I2CmicroSD {
   void savePINMode();
 
   MicroSDExpError lastError() const;   // result of the most recent call
+  bool lastCallOk() const { return _lastError == MICROSDEXP_OK; }
   MicroSDExpError stickyError() const; // first failure since clearError()
   void clearError();                   // reset lastError() and stickyError()
   // One-page health report for troubleshooting. Writes to any Print stream

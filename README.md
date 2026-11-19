@@ -704,6 +704,33 @@ The API is **included by default on full builds** and **excluded by default on
 `I2CSDMODULE_MINIMAL` / `Tinyi2cStorage`** to save flash. Override explicitly
 with `-DI2CMICROSD_NO_ASYNC=0` or `=1`. See `examples/AsyncWrite`.
 
+## Checked queries (return semantics)
+
+`exists()` and `fileSize()` must return a value even when the I²C command
+fails, so `false` / `0` can mean either "no such file" or "communication
+error". Use the checked overloads when that distinction matters — they return
+`true` only when the command succeeded and write the answer through `out`:
+
+```cpp
+bool present = false;
+if (microSDexp.exists("A.TXT", &present)) {
+  // present is meaningful
+} else {
+  // I2C/card/path error: inspect lastError()
+}
+
+uint32_t size = 0;
+if (microSDexp.fileSize("A.TXT", &size)) { /* size is valid */ }
+
+bool dir = false;
+if (microSDexp.isDirectory("DIR", &dir)) { /* dir is valid */ }
+```
+
+This matches `cardInfo(CardInfo *out)`, which already uses the same shape.
+`lastCallOk()` is a shorthand for `lastError() == MICROSDEXP_OK`. The original
+one-argument forms are unchanged and remain the convenient choice when a
+failed query can simply be treated as "no".
+
 ## Diagnostics
 
 `diagnostics()` prints a one-page health report to any `Print` stream — handy

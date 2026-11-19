@@ -5,6 +5,17 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.49] - 2026-11-19
+
+### Added
+
+- **Checked query overloads**: `exists(path, bool *out)`,
+  `fileSize(path, uint32_t *out)` and `isDirectory(path, bool *out)`. Return
+  value reports command success; the answer is written through `out`, so
+  "not found" is distinct from an I²C/card error. Matches `cardInfo()`'s
+  existing output-parameter shape.
+- `lastCallOk()` shorthand. Original one-argument forms unchanged.
+
 ## [0.1.48] - 2026-11-19
 
 ### Added

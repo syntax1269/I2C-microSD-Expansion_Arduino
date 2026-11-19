@@ -133,3 +133,13 @@ default in ``I2CSDMODULE_MINIMAL`` and ``Tinyi2cStorage`` builds; override with
     :language: cpp
     :linenos:
 
+Checked queries
+---------------
+
+The checked overloads :cpp:func:`I2CmicroSD::exists`,
+:cpp:func:`I2CmicroSD::fileSize` and :cpp:func:`I2CmicroSD::isDirectory` return
+``true`` only when the command succeeded and write the answer through the
+``out`` pointer, so "not found" is distinct from an I²C/card error.
+:cpp:func:`I2CmicroSD::lastCallOk` is shorthand for checking ``lastError()``.
+The original one-argument forms are unchanged.
+
