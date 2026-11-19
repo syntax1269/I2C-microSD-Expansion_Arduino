@@ -270,9 +270,7 @@ static void handleUploadPiece() {
 }
 static void handleUploadPost() { char msg[32]; snprintf(msg,sizeof(msg),"%s %lu",g_upload_ok?"OK":"FAIL",(unsigned long)g_upload_bytes); g_microSDexp.begin(MICROSDEXP_ADDR, I2C_IDLE_HZ); g_server.send(g_upload_ok?200:500,"text/plain",msg); }
 static void handleDownload() { static char path[MAX_PATH]; if (g_server.hasArg("file")) copyArg("file",path,sizeof(path)); else copyUri(path,sizeof(path)); if (path[0]=='\0') { g_server.send(400,"text/plain","Missing file"); return; } bool dl = g_server.hasArg("download"); serveFile(path,dl); }
-static void handleNotFound() { static char uri[MAX_PATH]; copyUri(uri,sizeof(uri)); if (g_microSDexp.exists(uri)) { serveFile(uri,false); return; } char row[512]; snprintf(row,sizeof(row),"Not found: %s
-Method: %s
-Args: %d",H1(uri),g_server.method()==HTTP_GET?"GET":"POST",(int)g_server.args()); g_server.send(404,"text/html",row); }
+static void handleNotFound() { static char uri[MAX_PATH]; copyUri(uri,sizeof(uri)); if (g_microSDexp.exists(uri)) { serveFile(uri,false); return; } char row[512]; snprintf(row,sizeof(row),"Not found: %s\nMethod: %s\nArgs: %d",H1(uri),g_server.method()==HTTP_GET?"GET":"POST",(int)g_server.args()); g_server.send(404,"text/html",row); }
 
 static void handleApiStatus() { StatusFrame st; if (!g_microSDexp.readStatus(st)) { g_server.send(503,"application/json","{\"error\":\"no-module\"}"); return; } static char b[256]; snprintf(b,sizeof(b),"{\"rev\":%u,\"state\":%u,\"opDone\":%u,\"error\":%u,\"rxFree\":%u,\"txAvail\":%u,\"result\":%lu}",(unsigned)st.rev,(unsigned)st.state,(unsigned)st.opDone,(unsigned)st.error,(unsigned)st.rxFree,(unsigned)st.txAvail,(unsigned long)st.result); g_server.send(200,"application/json",b); }
 static void handleApiVersion() { char v[24]; if (g_microSDexp.version(v,sizeof(v))==0) { g_server.send(500,"application/json","{\"error\":\"no-module\"}"); return; } char b[64]; snprintf(b,sizeof(b),"{\"version\":\"%s\"}",J1(v)); g_server.send(200,"application/json",b); }
