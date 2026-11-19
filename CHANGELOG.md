@@ -5,6 +5,26 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.47] - 2026-11-19
+
+### Changed
+
+- **The active file handle and I/O scratch buffer are now per-instance.**
+  Previously `gActiveFile` and `g_shared` were file-scope globals, so two
+  `I2CmicroSD` objects (one per module on the bus) shared them: opening a file
+  on instance B overwrote the handle returned for instance A. Each instance now
+  owns `_activeFile` and `_scratch`, so multiple modules are genuinely
+  independent. `openFile()` returns the handle owned by the instance passed to
+  it (`activeFile()` exposes it directly).
+- **`I2CMICROSD_GLOBAL_STATE=1`** restores the old single shared handle and
+  scratch buffer for the smallest RAM footprint on single-instance AVR builds.
+  Default is `0` (per-instance). Scratch size is selected by core
+  (`I2CMICROSD_SCRATCH_BYTES`: 32 B AVR/Tiny, 128 B elsewhere).
+
+### Added
+
+- `activeFile()` accessor and `tests/TwoInstances` sketch.
+
 ## [0.1.46] - 2026-11-19
 
 ### Added

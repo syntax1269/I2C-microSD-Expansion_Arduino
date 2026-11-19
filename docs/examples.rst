@@ -100,3 +100,11 @@ Diagnostics report
     :caption: examples/Diagnostics/Diagnostics.ino
     :language: cpp
     :linenos:
+
+Two independent modules
+-----------------------
+
+.. literalinclude:: ../tests/TwoInstances/TwoInstances.ino
+    :caption: tests/TwoInstances/TwoInstances.ino
+    :language: cpp
+    :linenos:

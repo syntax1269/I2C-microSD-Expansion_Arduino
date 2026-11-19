@@ -31,7 +31,24 @@ typedef enum {
   MICROSDEXP_TIMEOUT          // Operation timed out
 } MicroSDExpError;
 
-// Main host class. One instance per module on the I2C bus.
+// File handle returned by openFile(). One active file per I2CmicroSD instance.
+// Declared before the host class so it can be held as a per-instance member.
+class I2CmicroSD;  // forward declaration for the owner pointer
+
+struct MicroSDExpFile {
+  uint8_t  open;
+  uint8_t  error;
+  uint8_t  mode;  // 0 = "r", 1 = "w", 2 = "a"
+  uint8_t  _pad;
+  uint16_t len;
+  int8_t   dummy;  // alignment padding
+  I2CmicroSD *microSDexp;
+};
+
+// Main host class. One instance per module on the I2C bus. By default every
+// instance owns its file handle and scratch buffer, so multiple modules can be
+// driven independently. Define I2CMICROSD_GLOBAL_STATE=1 for the legacy single
+// shared handle/buffer (smallest RAM, single-instance builds only).
 class I2CmicroSD {
  public:
   I2CmicroSD();
@@ -126,6 +143,9 @@ class I2CmicroSD {
   // when begin() failed — fields that could not be read show up as n/a.
   void diagnostics(Print &out);
   bool fileOpen() const;
+  // Handle used by openFile()/fileWrite()/fileRead()/fileClose(). Points at
+  // this instance's active file (the shared handle in GLOBAL_STATE builds).
+  MicroSDExpFile *activeFile();
 
  private:
   bool readOpDone(uint8_t &opDone);
@@ -149,6 +169,15 @@ class I2CmicroSD {
   };
   ErrorSlot _lastError;
   bool _fileOpen;
+#if I2CMICROSD_GLOBAL_STATE
+  // Legacy: one handle + one scratch buffer for all instances (smallest RAM).
+  static uint8_t _scratch[I2CMICROSD_SCRATCH_BYTES];
+  static MicroSDExpFile _activeFile;
+#else
+  // Per-instance state: multiple modules stay independent.
+  uint8_t _scratch[I2CMICROSD_SCRATCH_BYTES];
+  MicroSDExpFile _activeFile;
+#endif
   bool _appendMode;
   bool _readStarted;
   bool _wireBegun;
@@ -173,17 +202,6 @@ class I2CmicroSD {
   int legacyOp(uint8_t cmd, const char *path, uint32_t *resultOut);
   bool validPath(const char *path);
   bool appendChunk(const uint8_t *data, size_t len);
-};
-
-// File handle returned by openFile(). One open file at a time.
-struct MicroSDExpFile {
-  uint8_t  open;
-  uint8_t  error;
-  uint8_t  mode;  // 0 = "r", 1 = "w", 2 = "a"
-  uint8_t  _pad;
-  uint16_t len;
-  int8_t   dummy;  // alignment padding
-  I2CmicroSD *microSDexp;
 };
 
 // C-style file API (mirrors Arduino File pattern).

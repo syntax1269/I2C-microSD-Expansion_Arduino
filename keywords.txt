@@ -60,6 +60,7 @@ lastError	KEYWORD2
 stickyError	KEYWORD2
 clearError	KEYWORD2
 fileOpen	KEYWORD2
+activeFile	KEYWORD2
 openFile	KEYWORD2
 fileWrite	KEYWORD2
 fileRead	KEYWORD2

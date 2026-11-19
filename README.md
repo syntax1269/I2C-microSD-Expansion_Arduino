@@ -605,6 +605,30 @@ instructions.
 | Strip stays dark | Pin not a digital output, or wrong data pin | `setPinMode(pin, 0)` first; check the strip's DIN is on that pin |
 | Last pixels show an old colour | A command reached the module mid-frame | Wait a frame time after `showNeoPixels()` before the next I²C call |
 
+## Multiple modules / instance independence
+
+Each `I2CmicroSD` object owns its active file handle and I/O scratch buffer, so
+you can drive more than one module on the same bus without cross-talk:
+
+```cpp
+I2CmicroSD moduleA, moduleB;
+moduleA.begin(0x6E, 400000);
+moduleB.begin(0x6C, 400000);
+
+MicroSDExpFile *fa = openFile(&moduleA, "A.TXT", "w");
+MicroSDExpFile *fb = openFile(&moduleB, "B.TXT", "w");
+// fa and fb are distinct; each stays bound to its own module.
+```
+
+`activeFile()` returns the handle owned by an instance. The C-style `openFile()`
+and `fileWrite()`/`fileRead()`/`fileClose()` helpers are unchanged.
+
+For memory-constrained single-instance AVR builds, define
+`I2CMICROSD_GLOBAL_STATE=1` before including the library (or pass
+`-DI2CMICROSD_GLOBAL_STATE=1`). That restores the legacy single shared handle
+and scratch buffer. Only use it when your sketch has exactly one
+`I2CmicroSD` instance.
+
 ## Diagnostics
 
 `diagnostics()` prints a one-page health report to any `Print` stream — handy
