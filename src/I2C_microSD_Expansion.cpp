@@ -764,8 +764,9 @@ bool I2CmicroSD::bitbangBuffer(uint16_t offset, const uint8_t *data, uint8_t len
     _lastError = MICROSDEXP_INVALID;
     return false;
   }
-  // The offset field is 16 bit: the written range must be addressable.
-  if ((uint32_t)offset + (uint32_t)len > 0xFFFFUL) {
+  // The module's workspace is 256 bytes. Reject out-of-range writes locally
+  // instead of relying on the module to NACK or silently drop the extra bytes.
+  if ((uint32_t)offset + (uint32_t)len > I2CMICROSD_BITBANG_WORKSPACE) {
     _lastError = MICROSDEXP_INVALID;
     return false;
   }
@@ -807,7 +808,7 @@ bool I2CmicroSD::showNeoPixels(uint8_t pin, const uint8_t *grb, uint16_t pixelCo
     return false;
   }
   uint32_t bytes = (uint32_t)pixelCount * 3u;  // 3 bytes per pixel (GRB)
-  if (bytes > 255u * 3u) {                   // frame length field is 1 byte
+  if (bytes > 255u) {                        // frame length field is 1 byte
     _lastError = MICROSDEXP_INVALID;
     return false;
   }

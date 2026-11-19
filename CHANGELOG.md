@@ -5,6 +5,20 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.33] - 2026-11-18
+
+### Fixed
+
+- **`bitbangBuffer()` workspace bounds.** The old guard rejected only
+  `offset + len > 0xFFFF`, so writes between 256 and 65535 were sent to the
+  module and silently dropped or NACKed instead of failing at the host. It now
+  rejects any range past the 256-byte workspace (`I2CMICROSD_BITBANG_WORKSPACE`)
+  locally with `MICROSDEXP_INVALID`, matching the documented 255-byte frame
+  limit (85 GRB pixels).
+- **`showNeoPixels()` frame-size check.** The early rejection used 255 × 3
+  bytes (765) instead of 255 bytes; oversized frames now fail up front with
+  `MICROSDEXP_INVALID` instead of partially filling the workspace.
+
 ## [0.1.32] - 2026-11-18
 
 ### Fixed

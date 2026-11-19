@@ -55,6 +55,10 @@
 #define I2CMICROSD_PATH_MAX 31
 #endif
 
+// Module-side bit-bang workspace size in bytes. The frame is clocked out from
+// this buffer, so a frame is at most 255 bytes (85 GRB pixels).
+#define I2CMICROSD_BITBANG_WORKSPACE 256
+
 // Bit-bang (WS2812B) frame payload per workspace write, in bytes. One write
 // is 1 command byte + 3 header bytes (offset LSB, offset MSB, length) +
 // payload, and the module reads the header and the payload as one command:
