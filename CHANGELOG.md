@@ -5,6 +5,16 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.48] - 2026-11-19
+
+### Added
+
+- **Non-blocking submit/poll API** (`beginOpenWrite`, `beginOpenRead`,
+  `beginClose`, `beginFormat`, `beginQuery`, `pollOp`, `writeNow`, `readNow`,
+  `committedBytes`). Never sleeps; one STATUS read per poll. Gated by
+  `I2CMICROSD_NO_ASYNC` (off by default on tiny/minimal builds).
+- `examples/AsyncWrite` and prominent blocking-behavior documentation.
+
 ## [0.1.47] - 2026-11-19
 
 ### Changed

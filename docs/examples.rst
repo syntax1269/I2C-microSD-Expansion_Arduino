@@ -108,3 +108,11 @@ Two independent modules
     :caption: tests/TwoInstances/TwoInstances.ino
     :language: cpp
     :linenos:
+
+Non-blocking write
+------------------
+
+.. literalinclude:: ../examples/AsyncWrite/AsyncWrite.ino
+    :caption: examples/AsyncWrite/AsyncWrite.ino
+    :language: cpp
+    :linenos:

@@ -7,6 +7,18 @@
 
 #include <stdint.h>
 
+// ---- Non-blocking API gate ------------------------------------------------
+// The submit/poll API (beginOpenWrite/pollOp/writeNow/...) is included by
+// default on full builds and excluded by default on tiny/minimal builds to
+// save flash. Override explicitly with -DI2CMICROSD_NO_ASYNC=0 or =1.
+#ifndef I2CMICROSD_NO_ASYNC
+#  if defined(I2CSDMODULE_MINIMAL) || defined(Tinyi2cStorage)
+#    define I2CMICROSD_NO_ASYNC 1
+#  else
+#    define I2CMICROSD_NO_ASYNC 0
+#  endif
+#endif
+
 // ---- Instance state layout ------------------------------------------------
 // 0 (default): each I2CmicroSD owns its active-file handle and I/O scratch
 //   buffer, so several instances (one per module on the bus) stay independent.

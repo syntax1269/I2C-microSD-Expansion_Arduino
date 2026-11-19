@@ -45,6 +45,31 @@ struct MicroSDExpFile {
   I2CmicroSD *microSDexp;
 };
 
+// ---- Non-blocking API types ----------------------------------------------
+// A token returned by a begin*() call; pass it to pollOp() from loop().
+struct MicroSDExpOp {
+  uint8_t doneBefore;   // opDone captured before the command was submitted
+  uint8_t kind;         // one of MICROSDEXP_OP_* (informational)
+  uint8_t reserved[2];
+};
+
+typedef enum {
+  MICROSDEXP_OP_NONE = 0,
+  MICROSDEXP_OP_OPEN_WRITE,
+  MICROSDEXP_OP_OPEN_READ,
+  MICROSDEXP_OP_CLOSE,
+  MICROSDEXP_OP_FORMAT,
+  MICROSDEXP_OP_QUERY
+} MicroSDExpOpKind;
+
+// pollOp() result. 0 = completed OK, 1..6 = module error (MICROSDEXP_ERR_*),
+// -1 = still busy, -2 = STATUS read failed (I2C error).
+typedef enum {
+  MICROSDEXP_ASYNC_IOERR = -2,
+  MICROSDEXP_ASYNC_BUSY = -1,
+  MICROSDEXP_ASYNC_OK = 0
+} MicroSDExpAsync;
+
 // Main host class. One instance per module on the I2C bus. By default every
 // instance owns its file handle and scratch buffer, so multiple modules can be
 // driven independently. Define I2CMICROSD_GLOBAL_STATE=1 for the legacy single
@@ -146,9 +171,29 @@ class I2CmicroSD {
   // Handle used by openFile()/fileWrite()/fileRead()/fileClose(). Points at
   // this instance's active file (the shared handle in GLOBAL_STATE builds).
   MicroSDExpFile *activeFile();
+#if !I2CMICROSD_NO_ASYNC
+  // ---- Non-blocking API (never sleeps; call from loop) --------------------
+  // Each begin*() submits one command and returns immediately; pollOp() does
+  // a single STATUS read. Only one async operation may be pending at a time.
+  bool beginOpenWrite(const char *path, MicroSDExpOp &op);
+  bool beginOpenRead(const char *path, MicroSDExpOp &op);
+  bool beginClose(MicroSDExpOp &op);
+  bool beginFormat(uint8_t mode, MicroSDExpOp &op);
+  bool beginQuery(uint8_t cmd, const char *path, MicroSDExpOp &op);
+  int  pollOp(const MicroSDExpOp &op);
+  // Move only what the module can accept right now (no waiting).
+  size_t writeNow(const uint8_t *buf, size_t len);
+  size_t readNow(uint8_t *buf, size_t len);
+  // Committed byte count from one STATUS read (compare with expected target).
+  uint32_t committedBytes();
+#endif
 
  private:
   bool readOpDone(uint8_t &opDone);
+#if !I2CMICROSD_NO_ASYNC
+  bool submitOpenCmd(uint8_t cmd, const char *path, MicroSDExpOp &op, uint8_t kind);
+  bool _asyncPending;
+#endif
   uint8_t  _addr;
   uint32_t _sclHz;
   uint16_t _pollMs;

@@ -629,6 +629,81 @@ For memory-constrained single-instance AVR builds, define
 and scratch buffer. Only use it when your sketch has exactly one
 `I2CmicroSD` instance.
 
+## Blocking behavior (important)
+
+Most high-level methods are **synchronous**: they poll the module's STATUS
+frame in a `delay()` loop until the operation completes or a timeout expires.
+They do not sleep the whole time (the I²C bus stays responsive at the protocol
+level), but your sketch/application **is blocked** for the duration. Plan for
+this with watchdogs, real-time loops, cooperative schedulers and ESP32 tasks.
+
+Timeouts scale up on slow buses (`base × 100000 / I2C_Hz`, floor `base`, 2× below
+50 kHz) and are **capped at 120 s** by the host. The ESP32 gateway's `cardinfo`
+shows the configured bus clock.
+
+| Method | Typical wait | Worst case |
+|---|---|---|
+| `begin()` | ~1.5 s | 10 mount attempts × 150 ms + STATUS probes |
+| `readStatus()` | one I²C transaction | no loop |
+| `waitForOpComplete()` | 15 s | 120 s cap |
+| `waitForCommitted()` | 30 s | 120 s cap |
+| `openWrite()` / `openRead()` | one op wait | up to 6 × (close-flush barrier + op wait + 200 ms) — potentially minutes |
+| `openAppend()` | none | local state only |
+| `write()` | ~0.8 s per 64 B block (flow poll) | 400 attempts × 2 ms per block; append adds one op wait per chunk |
+| `read()` | until bytes arrive | 30 s, up to 120 s cap |
+| `sync()` | until bytes commit | 30 s, up to 120 s cap |
+| `close()` | sync + one op wait | ~45 s typical, up to two capped waits |
+| `format()` | destructive, long | base 300 s but capped to 120 s per wait |
+| `mkdir/rmdir/remove/exists/isDirectory/fileSize/version/firmwareBanner/cardInfo/listDir` | one op wait | 15 s, up to 120 s cap |
+| `bitbang*()` / `showNeoPixels()` / `savePINMode()` | one I²C transaction | module-side execution is not awaited |
+| `diagnostics()` | a few STATUS reads | no wait loops |
+
+Feed any hardware watchdog around `format()` and the open/write/sync/close
+group. If you cannot afford to block, use the Arduino non-blocking API below.
+
+## Non-blocking API (Arduino)
+
+For applications that cannot block — watchdog-fed loops, RTOS tasks, sensor
+sampling — the library offers submit/poll primitives. They never sleep: each
+`begin*()` submits one command, and `pollOp()` performs a single STATUS read.
+Only one async operation may be pending at a time.
+
+```cpp
+I2CmicroSD microSDexp;
+MicroSDExpOp op;
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin();
+  microSDexp.begin(0x6E, 400000);
+  microSDexp.beginOpenWrite("ASYNC.TXT", op);
+}
+
+void loop() {
+  static bool opened = false;
+  if (!opened) {
+    int r = microSDexp.pollOp(op);
+    if (r == MICROSDEXP_ASYNC_BUSY) return;   // try again next pass
+    if (r != MICROSDEXP_ASYNC_OK) { /* handle error */ }
+    opened = true;
+  }
+  // Move only what the module can accept right now (0 = try again later).
+  size_t n = microSDexp.writeNow(data, len);
+  ...
+}
+```
+
+`writeNow()` / `readNow()` return the bytes actually moved in this call — zero
+means "would block", not failure. Use `committedBytes()` to know when pushed
+bytes are on the card, then `beginClose(op)` and `pollOp(op)` to finish.
+
+Available calls: `beginOpenWrite`, `beginOpenRead`, `beginClose`, `beginFormat`,
+`beginQuery`, `pollOp`, `writeNow`, `readNow`, `committedBytes`.
+
+The API is **included by default on full builds** and **excluded by default on
+`I2CSDMODULE_MINIMAL` / `Tinyi2cStorage`** to save flash. Override explicitly
+with `-DI2CMICROSD_NO_ASYNC=0` or `=1`. See `examples/AsyncWrite`.
+
 ## Diagnostics
 
 `diagnostics()` prints a one-page health report to any `Print` stream — handy
