@@ -115,7 +115,9 @@ class I2CmicroSD {
   // nothing changed since the last save.
   void savePINMode();
 
-  MicroSDExpError lastError() const;
+  MicroSDExpError lastError() const;   // result of the most recent call
+  MicroSDExpError stickyError() const; // first failure since clearError()
+  void clearError();                   // reset lastError() and stickyError()
   bool fileOpen() const;
 
  private:
@@ -125,7 +127,20 @@ class I2CmicroSD {
   uint16_t _pollMs;
   uint16_t _flowPollMs;
   size_t   _readChunk;
-  MicroSDExpError _lastError;
+  // Last result plus the first failure since clearError(). Internal
+  // calls can overwrite lastError(), but cannot hide a real fault here.
+  struct ErrorSlot {
+    MicroSDExpError last;
+    MicroSDExpError sticky;
+    explicit ErrorSlot(MicroSDExpError e) : last(e), sticky(e) {}
+    ErrorSlot &operator=(MicroSDExpError e) {
+      last = e;
+      if (e != MICROSDEXP_OK) sticky = e;
+      return *this;
+    }
+    operator MicroSDExpError() const { return last; }
+  };
+  ErrorSlot _lastError;
   bool _fileOpen;
   bool _appendMode;
   bool _readStarted;

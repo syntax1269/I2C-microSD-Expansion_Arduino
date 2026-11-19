@@ -5,6 +5,18 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.42] - 2026-11-19
+
+### Added
+
+- **Sticky error API.** `stickyError()` reports the first failure since
+  `clearError()`; `lastError()` keeps its per-call semantics for compatibility.
+  Internal calls (such as a `listDir()` drain) can no longer hide a real fault
+  from a caller that checks the sticky value.
+- **Version truncation signal.** `version()` now returns `0` with
+  `MICROSDEXP_INVALID` when the caller's buffer is too small to reach a dotted
+  version token, instead of returning the first line of the banner (the clock).
+
 ## [0.1.41] - 2026-11-18
 
 ### Fixed

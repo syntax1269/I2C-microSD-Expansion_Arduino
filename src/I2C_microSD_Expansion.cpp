@@ -76,6 +76,15 @@ MicroSDExpError I2CmicroSD::lastError() const {
   return _lastError;
 }
 
+MicroSDExpError I2CmicroSD::stickyError() const {
+  return _lastError.sticky;
+}
+
+void I2CmicroSD::clearError() {
+  _lastError = MICROSDEXP_OK;
+  _lastError.sticky = MICROSDEXP_OK;
+}
+
 bool I2CmicroSD::fileOpen() const {
   return _fileOpen;
 }
@@ -521,9 +530,11 @@ uint8_t I2CmicroSD::version(char *buf, uint8_t buflen) {
       return (uint8_t)len;
     }
   }
-  // No dotted token (legacy short answer, or the caller's buffer was too
-  // small to reach the version line): return the text verbatim.
-  return n;
+  // No dotted token: the buffer was too small to reach the version line
+  // (or the answer was malformed). Return 0 with INVALID rather than a
+  // raw banner fragment such as the first-line clock value.
+  _lastError = MICROSDEXP_INVALID;
+  return 0;
 }
 
 uint32_t I2CmicroSD::firmwareClockHz() {
