@@ -5,6 +5,17 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.34] - 2026-11-18
+
+### Changed
+
+- **`begin()` no longer broadcasts general-call writes.** The nine dummy
+  transactions to I²C address `0x00` moved to an explicit `recoverBus()` method,
+  documented as best-effort and never called by `begin()`. On a shared bus this
+  stops other general-call-capable slaves from being triggered, and avoids nine
+  error paths on cores that reject `0x00`. `begin()` is now a read-only STATUS
+  and address probe.
+
 ## [0.1.33] - 2026-11-18
 
 ### Fixed

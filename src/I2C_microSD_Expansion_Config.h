@@ -2,7 +2,8 @@
 #define I2C_MICROSD_EXPANSION_CONFIG_H
 // I2C_microSD_Expansion_Config.h — sketch knobs only. No MCU macros.
 // Timeout scaling: timeoutScaled = base x 100000/sclHz, >=2x below 50 kHz Sm.
-//   Bus-busy recovery and per-core Wire error table also land here / in protocol.h.
+//   Bus-busy recovery is opt-in via recoverBus(); per-core Wire error table
+//   also lands here / in protocol.h.
 
 #include <stdint.h>
 

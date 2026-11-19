@@ -91,7 +91,7 @@ module `STATUS.error` values (`NONE/NO_FILE/OPEN/CARD/QUEUE/INVALID/OVERFLOW`) m
 
 ## Bus-busy recovery
 
-If a NACK/timeout leaves SDA stuck low, `begin()` issues probing transactions and an address scan (`0x6E` then `0x6A–0x6F`). A true 9-clock + STOP recovery needs pin wiggling `Wire` can't express; the USI/TinyWireM equivalent lands in M4 (before any Tier-3 "supported" claim).
+`begin()` is side-effect-free on the bus: it only does read-only STATUS probes at `0x6E` then `0x6A–0x6F`. If a NACK/timeout leaves SDA stuck low, the optional `recoverBus()` method sends 9 general-call writes to address `0x00` — **best-effort only**: other general-call-capable slaves may respond and some cores reject `0x00` outright, so it is never called automatically. A true 9-clock + STOP recovery needs pin wiggling `Wire` can't express; implement it on platforms that expose raw SDA/SCL pins.
 
 ## Paths
 

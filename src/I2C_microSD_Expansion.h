@@ -46,6 +46,12 @@ class I2CmicroSD {
   size_t readChunkBytes() const;
 
   // ---- Low-level transport (advanced use) ----
+  // Best-effort recovery for a stuck bus. Sends 9 general-call writes to
+  // address 0x00, which other general-call-capable slaves may respond to;
+  // cores that reject 0x00 simply report errors. NOT called by begin().
+  // A true 9-clock + STOP recovery needs raw SDA/SCL pin control that Wire
+  // does not expose. Call only when you know the bus is stuck.
+  void recoverBus();
   bool readStatus(StatusFrame &out);
   int waitForOpComplete(uint8_t doneBefore, uint32_t timeoutMs = I2CMICROSD_OP_TIMEOUT_MS);
   bool waitForCommitted(uint32_t target, uint32_t timeoutMs = I2CMICROSD_COMMIT_TIMEOUT_MS);

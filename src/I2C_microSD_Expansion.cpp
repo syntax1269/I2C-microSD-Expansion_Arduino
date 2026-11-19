@@ -153,6 +153,18 @@ uint32_t I2CmicroSD::scaleTimeout(uint32_t base) const {
   return (uint32_t)scaled;
 }
 
+// Best-effort bus recovery. NOT called by begin(): these are I2C general-call
+// writes to 0x00, which other slaves may answer and some cores reject outright.
+// A real 9-clock + STOP recovery needs direct SDA/SCL pin control that Wire
+// cannot express; begin()'s read-only address probe already clears the common
+// stuck-bus case. Call this explicitly only when you know the bus is stuck.
+void I2CmicroSD::recoverBus() {
+  for (uint8_t i = 0; i < 9; i++) {
+    I2C_BUS.beginTransmission(0x00);
+    I2C_BUS.endTransmission(true);
+  }
+}
+
 bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
   _addr = address;
   _sclHz = clockHz;
@@ -177,14 +189,6 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
     I2C_BUS.setClock(clockHz);
   }
 #endif
-
-  // Bus-busy recovery stub: 9 x dummy transactions. Full 9-clock + STOP
-  // (USI equivalent) is not expressible via Wire alone; the
-  // address probe below absorbs the realistic stuck-bus case on ESP32.
-  for (uint8_t i = 0; i < 9; i++) {
-    I2C_BUS.beginTransmission(0x00);
-    I2C_BUS.endTransmission(true);
-  }
 
   // Address scan probe: configured address first, then 0x6A-0x6F (I2C_SET_ADDR
   // live range per wiring doc). Keeps sketches honest about the default 0x6E.
