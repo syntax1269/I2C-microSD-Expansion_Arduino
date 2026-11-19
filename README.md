@@ -311,14 +311,14 @@ Check the last error code or whether a file is currently open.
 if (microSDexp.lastError() != MICROSDEXP_OK) { /* handle */ }
 if (microSDexp.stickyError() != MICROSDEXP_OK) { /* a real fault occurred */ }
 microSDexp.clearError();   // start a fresh error window
+if (microSDexp.fileOpen()) { microSDexp.close(); }
+```
+
 `lastError()` is the result of the *most recent* call and may be overwritten by
 internal calls (for example, a `listDir()` drain). Use `stickyError()` for the
 first failure since `clearError()` when you need an error that internal traffic
 cannot hide. `version()` returns `0` with `MICROSDEXP_INVALID` when the caller's
 buffer is too small to reach the dotted version token in the banner.
-
-if (microSDexp.fileOpen()) { microSDexp.close(); }
-```
 
 ### `readStatus(status)` / `waitForOpComplete(doneBefore, ms)` / `waitForCommitted(target, ms)`
 
