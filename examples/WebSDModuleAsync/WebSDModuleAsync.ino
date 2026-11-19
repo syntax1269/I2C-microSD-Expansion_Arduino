@@ -72,6 +72,19 @@ static AsyncWebServer g_server(80);
 static MicroSDExpFile *g_upload = nullptr;
 static bool g_upload_ok = false;
 static uint32_t g_upload_bytes = 0;
+static AsyncWebServerRequest *g_upload_owner = nullptr;
+static uint32_t g_upload_last_ms = 0;
+
+// A client that vanishes mid-upload may never call the finaliser. Reclaim the
+// handle after a quiet period so one aborted upload cannot lock out all later
+// ones.
+static void releaseStaleUpload() {
+  if (g_upload && (millis() - g_upload_last_ms) > 30000UL) {
+    if (g_upload_ok) fileClose(g_upload);
+    g_upload = nullptr;
+    g_upload_owner = nullptr;
+  }
+}
 
 // One listing page. DirEntry.name is 64 B (LFN truncated) — see protocol.h.
 static DirEntry g_entries[MAX_ENTRIES];
@@ -649,6 +662,13 @@ static void handleAppend(AsyncWebServerRequest *req) {
 // MicroSDExpFile * must live across callbacks, exactly like the sync demo.
 static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
                      uint8_t *data, size_t len, bool final) {
+  // One open file handle and one shared target buffer: reject a second
+  // client's upload instead of interleaving it with the active one.
+  releaseStaleUpload();
+  if (g_upload && req != g_upload_owner) {
+    req->send(409, "text/plain", "upload already in progress");
+    return;
+  }
   if (index == 0) {
     char dest[MAX_PATH];
     // dest rides as a query param (?dest=...) in the Async twin, because
@@ -675,8 +695,11 @@ static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
     g_upload = openFile(&g_microSDexp, target, "w");
     g_upload_ok = (g_upload != nullptr);
     g_upload_bytes = 0;
+    g_upload_owner = req;
+    g_upload_last_ms = millis();
   }
   if (len > 0) {
+    g_upload_last_ms = millis();
     esp_task_wdt_reset();  // same task_wdt guard as serveFile
     yield();
     if (g_upload && g_upload_ok) {
@@ -695,12 +718,18 @@ static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
 
 // POST /upload finalizer (runs after onUpload finished anchoring).
 static void handleUploadPost(AsyncWebServerRequest *req) {
+  releaseStaleUpload();
+  if (!g_upload || req != g_upload_owner) {
+    req->send(409, "text/plain", "no upload to finalise");
+    return;
+  }
   char msg[32];
   snprintf(msg, sizeof(msg), "%s %lu", g_upload_ok ? "OK" : "FAIL",
            (unsigned long)g_upload_bytes);
   if (g_upload) {
     if (g_upload_ok) fileClose(g_upload);
     g_upload = nullptr;
+    g_upload_owner = nullptr;
   }
   req->send(g_upload_ok ? 200 : 500, "text/plain", String(msg));
 }
