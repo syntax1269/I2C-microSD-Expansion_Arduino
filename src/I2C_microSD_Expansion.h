@@ -153,15 +153,14 @@ struct MicroSDExpFile {
   int8_t   dummy;  // alignment padding
   I2CmicroSD *microSDexp;
 };
-typedef MicroSDExpFile File;
 
 // C-style file API (mirrors Arduino File pattern).
 extern "C" {
-File *openFile(I2CmicroSD *b, const char *path, const char *mode);  // "r" | "w" | "a"
-size_t fileWrite(File *f, const uint8_t *buf, size_t len);
-size_t fileRead(File *f, uint8_t *buf, size_t len);
-bool fileSync(File *f);
-bool fileClose(File *f);
+MicroSDExpFile *openFile(I2CmicroSD *b, const char *path, const char *mode);  // "r" | "w" | "a"
+size_t fileWrite(MicroSDExpFile *f, const uint8_t *buf, size_t len);
+size_t fileRead(MicroSDExpFile *f, uint8_t *buf, size_t len);
+bool fileSync(MicroSDExpFile *f);
+bool fileClose(MicroSDExpFile *f);
 }
 
 #endif  // I2C_MICROSD_EXPANSION_H

@@ -1150,7 +1150,7 @@ bool I2CmicroSD::close() {
 
 // ---- File API (extern "C") ----------
 
-extern "C" File *openFile(I2CmicroSD *b, const char *path, const char *mode) {
+extern "C" MicroSDExpFile *openFile(I2CmicroSD *b, const char *path, const char *mode) {
   if (!b || !path || !mode) return nullptr;
   char m = mode[0];
   bool ok = false;
@@ -1179,26 +1179,26 @@ extern "C" File *openFile(I2CmicroSD *b, const char *path, const char *mode) {
   return &gActiveFile;
 }
 
-extern "C" size_t fileWrite(File *f, const uint8_t *buf, size_t len) {
+extern "C" size_t fileWrite(MicroSDExpFile *f, const uint8_t *buf, size_t len) {
   if (!f || !f->open || !f->microSDexp) return 0;
   size_t n = f->microSDexp->write(buf, len);
   f->error = (n == len) ? 0 : (uint8_t)f->microSDexp->lastError();
   return n;
 }
 
-extern "C" size_t fileRead(File *f, uint8_t *buf, size_t len) {
+extern "C" size_t fileRead(MicroSDExpFile *f, uint8_t *buf, size_t len) {
   if (!f || !f->open || !f->microSDexp) return 0;
   size_t n = f->microSDexp->read(buf, len);
   f->error = (uint8_t)f->microSDexp->lastError();
   return n;
 }
 
-extern "C" bool fileSync(File *f) {
+extern "C" bool fileSync(MicroSDExpFile *f) {
   if (!f || !f->open || !f->microSDexp) return false;
   return f->microSDexp->sync();
 }
 
-extern "C" bool fileClose(File *f) {
+extern "C" bool fileClose(MicroSDExpFile *f) {
   if (!f || !f->open || !f->microSDexp) return false;
   bool ok = f->microSDexp->close();
   f->open = 0;

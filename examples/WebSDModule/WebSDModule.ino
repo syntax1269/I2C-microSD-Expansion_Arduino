@@ -79,8 +79,8 @@ static I2CmicroSD g_microSDexp;
 static WebServer g_server(80);
 
 // Upload streaming state: the ESP32 WebServer calls handleUploadPiece() once
-// per multipart chunk, so the open File* must live across callbacks.
-static File *g_upload = nullptr;
+// per multipart chunk, so the open MicroSDExpFile * must live across callbacks.
+static MicroSDExpFile *g_upload = nullptr;
 static bool g_upload_ok = false;
 static uint32_t g_upload_bytes = 0;
 
@@ -203,7 +203,7 @@ static void serveFile(const char *path, bool download) {
   }
   const char *mime = download ? "application/octet-stream" : mimeOf(path);
   uint32_t sz = g_microSDexp.fileSize(path);
-  File *f = openFile(&g_microSDexp, path, "r");
+  MicroSDExpFile *f = openFile(&g_microSDexp, path, "r");
   if (!f) {
     g_server.send(500, "text/plain", "open failed");
     return;
@@ -254,10 +254,10 @@ static const char kExampleList[] =
     "}</pre>";
 static const char kExampleWrite[] =
     "<pre>// Write + append (append is always legacy 0x04, never 0x21)\n"
-    "File* w = openFile(&amp;microSDexp, \"/LOG.TXT\", \"w\");\n"
+    "MicroSDExpFile * w = openFile(&amp;microSDexp, \"/LOG.TXT\", \"w\");\n"
     "fileWrite(w, (const uint8_t*)\"hello \", 6);\n"
     "fileClose(w);\n"
-    "File* a = openFile(&amp;microSDexp, \"/LOG.TXT\", \"a\");\n"
+    "MicroSDExpFile * a = openFile(&amp;microSDexp, \"/LOG.TXT\", \"a\");\n"
     "fileWrite(a, (const uint8_t*)\"again\\n\", 6);\n"
     "fileClose(a);</pre>";
 static const char kExampleQuery[] =
@@ -611,7 +611,7 @@ static void handleAppend() {
     g_server.send(400, "text/plain", "Missing file argument");
     return;
   }
-  File *a = openFile(&g_microSDexp, path, "a");
+  MicroSDExpFile *a = openFile(&g_microSDexp, path, "a");
   if (!a) {
     g_server.send(500, "text/plain", "append open failed");
     return;
@@ -622,7 +622,7 @@ static void handleAppend() {
   g_server.send(ok ? 200 : 500, "text/plain", ok ? "appended" : "append failed");
 }
 
-// --- Upload (multipart streaming): two callbacks, one File, no buffering ---
+// --- Upload (multipart streaming): two callbacks, one open handle, no buffering ---
 // ESP32 WebServer delivers the body as a sequence of UPLOAD_FILE_* chunks.
 // START opens the module file (openFile "w" truncates — the GUI's upload
 // never appends), WRITE streams bytes as they arrive (fileWrite flow-paces

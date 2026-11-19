@@ -45,7 +45,7 @@ static bool sweepOne(uint32_t kLen, uint32_t hz) {
   char fname[12];
   snprintf(fname, sizeof(fname), "V%u.BIN", (unsigned)((millis() / 1000) % 10000));
   uint32_t t0 = millis();
-  File *w = openFile(&microSDexp, fname, "w");
+  MicroSDExpFile *w = openFile(&microSDexp, fname, "w");
   if (!w) return false;
   uint8_t chunk[64];
   uint32_t sent = 0;
@@ -60,7 +60,7 @@ static bool sweepOne(uint32_t kLen, uint32_t hz) {
   if (!wok) return false;
 
   t0 = millis();
-  File *r = openFile(&microSDexp, fname, "r");
+  MicroSDExpFile *r = openFile(&microSDexp, fname, "r");
   if (!r) return false;
   uint32_t got = 0, mism = 0;
   uint32_t c = 0xFFFFFFFFUL;
@@ -110,17 +110,17 @@ static int legacyBattery(uint32_t hz) {
   uint8_t n0 = microSDexp.listDir(dirC, ent, 4);
   lcheck(n0 == 0 && microSDexp.lastError() == MICROSDEXP_OK, "LIST_DIR(empty)==0");
   const uint8_t p1[] = {'H','E','L','L','O','-','L','E','G','A','C','Y','-','1','2','3','4'};
-  { File *f = openFile(&microSDexp, filePath, "w"); bool ok = f && fileWrite(f, p1, sizeof(p1)) == sizeof(p1) && fileClose(f); lcheck(ok, "WRITE_FILE"); }
+  { MicroSDExpFile *f = openFile(&microSDexp, filePath, "w"); bool ok = f && fileWrite(f, p1, sizeof(p1)) == sizeof(p1) && fileClose(f); lcheck(ok, "WRITE_FILE"); }
   lcheck(microSDexp.exists(filePath), "FILE_EXISTS(file)==1");
   lcheck(!microSDexp.exists(missing), "FILE_EXISTS(missing)==0");
   lcheck(microSDexp.fileSize(filePath) == sizeof(p1), "FILE_SIZE==sizeof(P1)");
   lcheck(!microSDexp.isDirectory(filePath), "IS_DIRECTORY(file)==0");
   const uint8_t p2[] = {'+','A','P','P','E','N','D','-','A','B','C','D'};
-  { File *f = openFile(&microSDexp, filePath, "a"); bool ok = f && fileWrite(f, p2, sizeof(p2)) == sizeof(p2) && fileClose(f); lcheck(ok, "APPEND_FILE"); }
+  { MicroSDExpFile *f = openFile(&microSDexp, filePath, "a"); bool ok = f && fileWrite(f, p2, sizeof(p2)) == sizeof(p2) && fileClose(f); lcheck(ok, "APPEND_FILE"); }
   lcheck(microSDexp.fileSize(filePath) == sizeof(p1) + sizeof(p2), "FILE_SIZE after append");
   lcheck(microSDexp.fileSize(filePath) == sizeof(p1) + sizeof(p2), "FILE_SIZE before read");
   {
-    File *f = openFile(&microSDexp, filePath, "r"); bool ok = (f != nullptr);
+    MicroSDExpFile *f = openFile(&microSDexp, filePath, "r"); bool ok = (f != nullptr);
     lcheck(ok, "READ_FILE open");
     if (f) {
       uint8_t recv[64]; size_t got = fileRead(f, recv, sizeof(p1) + sizeof(p2));

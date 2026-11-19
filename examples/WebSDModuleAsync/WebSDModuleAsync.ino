@@ -68,8 +68,8 @@ static I2CmicroSD g_microSDexp;
 static AsyncWebServer g_server(80);
 
 // Upload streaming state: ESPAsyncWebServer calls the upload callback per
-// multipart chunk, so the open File* must live across callbacks.
-static File *g_upload = nullptr;
+// multipart chunk, so the open MicroSDExpFile * must live across callbacks.
+static MicroSDExpFile *g_upload = nullptr;
 static bool g_upload_ok = false;
 static uint32_t g_upload_bytes = 0;
 
@@ -201,7 +201,7 @@ static void redirect303(AsyncWebServerRequest *req, const char *loc) {
 //
 // Abort story (Async): if the client dies, the engine simply stops calling
 // the callback and deletes the response. The RAII guard below owns the
-// module File* (captured by value into the lambda) and fileClose()s it on
+// module MicroSDExpFile * (captured by value into the lambda) and fileClose()s it on
 // destruction, so an aborted 5.6 MB download frees the module without a
 // wedged socket. Unlike the sync demo, no client.connected() poll or 200 ms
 // socket-timeout guard is needed.
@@ -216,13 +216,13 @@ static void serveFile(AsyncWebServerRequest *req, const char *path, bool downloa
   }
   const char *mime = download ? "application/octet-stream" : mimeOf(path);
   uint32_t sz = g_microSDexp.fileSize(path);
-  File *f = openFile(&g_microSDexp, path, "r");
+  MicroSDExpFile *f = openFile(&g_microSDexp, path, "r");
   if (!f) {
     req->send(500, "text/plain", "open failed");
     return;
   }
   // Capture f + sz by value into the lambda (the docs' segfault trap is
-  // capturing a reference to a stack File that dies with the handler).
+  // capturing a reference to a stack MicroSDExpFile that dies with the handler).
   // sz == 0 is legal (empty file): the engine needs no callback.
   if (sz == 0) {
     fileClose(f);
@@ -276,10 +276,10 @@ static const char kExampleList[] =
     "}</pre>";
 static const char kExampleWrite[] =
     "<pre>// Write + append (append is always legacy 0x04, never 0x21)\n"
-    "File* w = openFile(&amp;microSDexp, \"/LOG.TXT\", \"w\");\n"
+    "MicroSDExpFile * w = openFile(&amp;microSDexp, \"/LOG.TXT\", \"w\");\n"
     "fileWrite(w, (const uint8_t*)\"hello \", 6);\n"
     "fileClose(w);\n"
-    "File* a = openFile(&amp;microSDexp, \"/LOG.TXT\", \"a\");\n"
+    "MicroSDExpFile * a = openFile(&amp;microSDexp, \"/LOG.TXT\", \"a\");\n"
     "fileWrite(a, (const uint8_t*)\"again\\n\", 6);\n"
     "fileClose(a);</pre>";
 static const char kExampleQuery[] =
@@ -631,7 +631,7 @@ static void handleAppend(AsyncWebServerRequest *req) {
     req->send(400, "text/plain", "Missing file argument");
     return;
   }
-  File *a = openFile(&g_microSDexp, path, "a");
+  MicroSDExpFile *a = openFile(&g_microSDexp, path, "a");
   if (!a) {
     req->send(500, "text/plain", "append open failed");
     return;
@@ -642,10 +642,10 @@ static void handleAppend(AsyncWebServerRequest *req) {
   req->send(ok ? 200 : 500, "text/plain", ok ? "appended" : "append failed");
 }
 
-// --- Upload (multipart streaming): two callbacks, one File, no buffering ---
+// --- Upload (multipart streaming): two callbacks, one open handle, no buffering ---
 // ESPAsyncWebServer delivers the body as a sequence of upload callbacks
 // (index 0 opens, subsequent chunks write, final closes/acks). The open
-// File* must live across callbacks, exactly like the sync demo.
+// MicroSDExpFile * must live across callbacks, exactly like the sync demo.
 static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
                      uint8_t *data, size_t len, bool final) {
   if (index == 0) {

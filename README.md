@@ -44,14 +44,14 @@ void setup() {
   }
 
   // Write a file
-  File *w = openFile(&microSDexp, "HELLO.TXT", "w");
+  MicroSDExpFile *w = openFile(&microSDexp, "HELLO.TXT", "w");
   if (w) {
     fileWrite(w, (const uint8_t *)"HELLO-WORLD", 11);
     fileClose(w);
   }
 
   // Read it back
-  File *r = openFile(&microSDexp, "HELLO.TXT", "r");
+  MicroSDExpFile *r = openFile(&microSDexp, "HELLO.TXT", "r");
   if (r) {
     uint8_t buf[32] = {0};
     size_t n = fileRead(r, buf, sizeof(buf));
@@ -306,7 +306,7 @@ wait on the module's `opDone` counter / committed byte total yourself.
 ### C-style file API
 
 ```cpp
-File *f = openFile(&microSDexp, "TEST.TXT", "w");
+MicroSDExpFile *f = openFile(&microSDexp, "TEST.TXT", "w");
 fileWrite(f, buf, len);
 fileClose(f);
 ```

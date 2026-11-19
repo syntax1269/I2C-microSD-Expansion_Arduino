@@ -22,7 +22,7 @@ void setup() {
   digitalWrite(1, LOW);  // off = began
 
   // create + write 4x16 B (64 B total), pattern b[i] = 0x40+i
-  File *w = openFile(&microSDexp, "T.BIN", "w");
+  MicroSDExpFile *w = openFile(&microSDexp, "T.BIN", "w");
   if (!w) {
     digitalWrite(1, HIGH);
     return;
@@ -49,7 +49,7 @@ void setup() {
   }
 
   // read back + verify byte-perfect
-  File *r = openFile(&microSDexp, "T.BIN", "r");
+  MicroSDExpFile *r = openFile(&microSDexp, "T.BIN", "r");
   if (!r) {
     digitalWrite(1, HIGH);
     return;

@@ -85,7 +85,7 @@ void setup() {
   // 04 WRITE_FILE P1 (via async "w" — same final file as 0x02)
   const uint8_t p1[] = {'H','E','L','L','O','-','L','E','G','A','C','Y','-','1','2','3','4'};
   {
-    File *f = openFile(&microSDexp, filePath, "w");
+    MicroSDExpFile *f = openFile(&microSDexp, filePath, "w");
     if (!f) {
       check(false, "WRITE_FILE P1");
     } else {
@@ -104,7 +104,7 @@ void setup() {
   // 09 APPEND_FILE P2 via open "a" (legacy 0x04)
   const uint8_t p2[] = {'+','A','P','P','E','N','D','-','A','B','C','D'};
   {
-    File *f = openFile(&microSDexp, filePath, "a");
+    MicroSDExpFile *f = openFile(&microSDexp, filePath, "a");
     if (!f) {
       check(false, "APPEND_FILE");
     } else {
@@ -120,7 +120,7 @@ void setup() {
   check(expectLen == sizeof(p1) + sizeof(p2), "FILE_SIZE before read");
   // 12/13 READ_FILE exact verify P1+P2 (File "r" -> async 0x25 stream)
   if (expectLen != 0) {
-    File *f = openFile(&microSDexp, filePath, "r");
+    MicroSDExpFile *f = openFile(&microSDexp, filePath, "r");
     check(f != nullptr, "READ_FILE open");
     if (f) {
       uint8_t recv[64];
@@ -158,7 +158,7 @@ void setup() {
   for (int k = 0; k < 3; k++) {
     char fp[96];
     snprintf(fp, sizeof(fp), "%s/%s", ldir, fnames[k]);
-    File *f = openFile(&microSDexp, fp, "w");
+    MicroSDExpFile *f = openFile(&microSDexp, fp, "w");
     if (f) {
       // Payload of npayload[k] bytes cycling value (k+1).
       uint8_t buf[64];

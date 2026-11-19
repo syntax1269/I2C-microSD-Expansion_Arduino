@@ -25,7 +25,7 @@
 
 static I2CmicroSD g_microSDexp;
 static ESP8266WebServer g_server(80);
-static File *g_upload = nullptr;
+static MicroSDExpFile *g_upload = nullptr;
 static bool g_upload_ok = false;
 static uint32_t g_upload_bytes = 0;
 static DirEntry g_entries[MAX_ENTRIES];
@@ -77,7 +77,7 @@ static void serveFile(const char *path, bool download) {
   if (!g_microSDexp.exists(path)) { g_server.send(404, "text/html", "Not found"); return; }
   const char *mime = download ? "application/octet-stream" : mimeOf(path);
   uint32_t sz = g_microSDexp.fileSize(path);
-  File *f = openFile(&g_microSDexp, path, "r");
+  MicroSDExpFile *f = openFile(&g_microSDexp, path, "r");
   if (!f) { g_server.send(500, "text/plain", "open failed"); return; }
   g_server.setContentLength((size_t)-1);
   g_server.send(200, mime, "");
@@ -166,7 +166,7 @@ static void handleAppend() {
   static char path[MAX_PATH]; copyArg("file", path, sizeof(path));
   static char text[256]; copyArg("text", text, sizeof(text));
   if (path[0]=='\0') { g_server.send(400,"text/plain","Missing file"); return; }
-  File *a = openFile(&g_microSDexp, path, "a");
+  MicroSDExpFile *a = openFile(&g_microSDexp, path, "a");
   if (!a) { g_server.send(500,"text/plain","append open failed"); return; }
   size_t want = 0; while (text[want]!='\0' && want<sizeof(text)) want++;
   size_t got = fileWrite(a,(const uint8_t*)text,want); bool ok = fileClose(a) && got==want;

@@ -19,7 +19,7 @@ static uint32_t crcUpd(uint32_t c, const uint8_t *d, size_t n) {
 
 static bool sweepOne(uint32_t bytes, uint32_t hz) {
   if (!microSDexp.begin(0x6E, hz)) return false;
-  File *w = openFile(&microSDexp, "NANO_SWEEP.BIN", "w");
+  MicroSDExpFile *w = openFile(&microSDexp, "NANO_SWEEP.BIN", "w");
   if (!w) return false;
   uint32_t t0 = millis();
   uint32_t sent = 0;
@@ -31,7 +31,7 @@ static bool sweepOne(uint32_t bytes, uint32_t hz) {
   }
   uint32_t wms = millis() - t0;
   if (!fileClose(w)) return false;
-  File *r = openFile(&microSDexp, "NANO_SWEEP.BIN", "r");
+  MicroSDExpFile *r = openFile(&microSDexp, "NANO_SWEEP.BIN", "r");
   if (!r) return false;
   uint32_t t1 = millis();
   uint32_t got = 0, mism = 0;

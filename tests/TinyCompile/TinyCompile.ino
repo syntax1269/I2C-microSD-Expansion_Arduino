@@ -12,7 +12,7 @@ void setup() {
   pinMode(1, OUTPUT);
   if (!microSDexp.begin(0x6E, 100000)) return;
   static uint8_t buf[16];
-  File *w = openFile(&microSDexp, "T.BIN", "w");
+  MicroSDExpFile *w = openFile(&microSDexp, "T.BIN", "w");
   if (!w) return;
   for (uint8_t i = 0; i < 16; i++) buf[i] = (uint8_t)(0x40 + i);
   fileWrite(w, buf, 16);
