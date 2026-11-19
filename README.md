@@ -187,6 +187,11 @@ microSDexp.remove("temp.tmp");
 ### `listDir(path, entries, maxEntries)`
 
 List a directory. Fills an array of `DirEntry` (name, size, isDir).
+`n == maxEntries` means **possibly truncated**, not an exact fit. The
+listing may contain more entries than the array holds; the return value is
+capped at `outCap`. Raise the cap or page through the directory when the
+distinction matters.
+
 
 ```cpp
 DirEntry entries[16];
