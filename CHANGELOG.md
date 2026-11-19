@@ -5,6 +5,25 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.46] - 2026-11-19
+
+### Added
+
+- **`diagnostics(Print &out)`** — a one-page health report for troubleshooting.
+  Writes module presence, firmware and protocol version, card/filesystem state,
+  capacity and free space, bound I²C address, configured bus clock and a
+  communication verdict to any `Print` stream. No `String`, no `Serial`
+  dependency, no heap; safe to call before `begin()` (unreadable fields show as
+  `n/a`). Free space uses the module's now-real `freeClusters` value. In
+  `I2CSDMODULE_MINIMAL` / `Tinyi2cStorage` builds the version/card lines show
+  `n/a (build flavor)` because those commands are compiled out.
+- `examples/Diagnostics` and docs/API entries for the new method.
+
+### Changed
+
+- Guarded `hasVersionToken()` so minimal builds compile without an unused-function
+  warning.
+
 ## [0.1.45] - 2026-11-19
 
 ### Changed

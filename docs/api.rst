@@ -97,6 +97,14 @@ Directories and queries
 Card and module information
 ---------------------------
 
+.. cpp:function:: void I2CmicroSD::diagnostics(Print &out)
+
+   Print a one-page health report (module, firmware/protocol version, card,
+   filesystem, capacity and free space, I²C address/clock, communication)
+   to any ``Print`` stream. No ``String``/``Serial`` dependency; safe before
+   ``begin()`` (unreadable fields show as ``n/a``). Uses the module's real
+   ``freeClusters`` value for free space.
+
 .. cpp:function:: uint8_t I2CmicroSD::version(char *buf, uint8_t buflen)
 
    Read the firmware version string. Returns ``0`` with ``MICROSDEXP_INVALID``

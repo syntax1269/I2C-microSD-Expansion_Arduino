@@ -605,6 +605,42 @@ instructions.
 | Strip stays dark | Pin not a digital output, or wrong data pin | `setPinMode(pin, 0)` first; check the strip's DIN is on that pin |
 | Last pixels show an old colour | A command reached the module mid-frame | Wait a frame time after `showNeoPixels()` before the next I²C call |
 
+## Diagnostics
+
+`diagnostics()` prints a one-page health report to any `Print` stream — handy
+for customer troubleshooting:
+
+```cpp
+#include <Wire.h>
+#include <I2C_microSD_Expansion.h>
+I2CmicroSD microSDexp;
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin();
+  microSDexp.begin(0x6E, 400000);
+  microSDexp.diagnostics(Serial);
+}
+void loop() {}
+```
+
+```text
+I2C microSD Expansion
+---------------------
+Module detected:   yes
+Firmware version:  18.8.23
+Protocol version:  2
+SD card detected:  yes
+Filesystem:        FAT32
+Capacity:          3810.0 MiB / 3.72 GiB
+Free space:        3801.9 MiB / 3.71 GiB
+I2C address:       0x6E
+I2C speed:         400 kHz (configured)
+Communication:     OK
+```
+
+It is safe to call when `begin()` failed; unreadable fields show as `n/a`.
+
 ## 12. Documentation
 
 Full API documentation is published at https://i2c-microsd-expansion.readthedocs.io/ and can be built locally with Sphinx from docs/.

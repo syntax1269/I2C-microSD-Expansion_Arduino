@@ -92,3 +92,11 @@ Web explorer (ESP8266)
     :caption: examples/WebSDModuleEsp8266/WebSDModuleEsp8266.ino
     :language: cpp
     :linenos:
+
+Diagnostics report
+------------------
+
+.. literalinclude:: ../examples/Diagnostics/Diagnostics.ino
+    :caption: examples/Diagnostics/Diagnostics.ino
+    :language: cpp
+    :linenos:

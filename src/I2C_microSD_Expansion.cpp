@@ -24,6 +24,7 @@ static uint8_t g_shared[128];
 #endif
 
 // Cheap dotted-token test for the CMD_VERSION answer; avoids string.h.
+#if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
 static bool hasVersionToken(const char *s) {
   bool dot = false;
   bool digit = false;
@@ -33,6 +34,8 @@ static bool hasVersionToken(const char *s) {
   }
   return dot && digit;
 }
+#endif  // !Tinyi2cStorage && !I2CSDMODULE_MINIMAL
+
 
 I2CmicroSD::I2CmicroSD()
     : _addr(I2CMICROSD_DEFAULT_ADDRESS),
@@ -1276,4 +1279,94 @@ extern "C" bool fileClose(MicroSDExpFile *f) {
 }
 
 
+// ---- diagnostics -----------------------------------------------------------
+// Format a byte count like the ESP32 gateway's cardinfo: "X MiB / Y GiB".
+#if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
+static void diagPrintBytes (Print &out, uint64_t bytes) {
+  out.print(bytes / 1048576.0, 1);
+  out.print(F(" MiB / "));
+  out.print(bytes / 1073741824.0, 2);
+  out.print(F(" GiB"));
+}
+#endif  // !Tinyi2cStorage && !I2CSDMODULE_MINIMAL
 
+
+void I2CmicroSD::diagnostics (Print &out) {
+  out.println(F("I2C microSD Expansion"));
+  out.println(F("---------------------"));
+
+  StatusFrame st;
+  bool statusOk = readStatus(st);
+  out.print(F("Module detected:   "));
+  out.println(statusOk ? F("yes") : F("no"));
+
+  out.print(F("Protocol version:  "));
+  if (statusOk) out.println((unsigned int)st.rev);
+  else out.println(F("n/a"));
+
+#if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
+  char ver[I2CMICROSD_VERSION_BANNER_BYTES];
+  uint8_t vlen = version(ver, sizeof(ver));
+  out.print(F("Firmware version:  "));
+  if (vlen > 0) out.println(ver);
+  else out.println(F("unknown"));
+
+  CardInfo ci;
+  bool cardOk = statusOk && cardInfo(&ci);
+  out.print(F("SD card detected:  "));
+  out.println((cardOk && ci.mounted) ? F("yes") : F("no"));
+
+  out.print(F("Filesystem:        "));
+  if (cardOk) {
+    switch (ci.fatType) {
+      case 12: out.println(F("FAT12")); break;
+      case 16: out.println(F("FAT16")); break;
+      case 32: out.println(F("FAT32")); break;
+      case 64: out.println(F("exFAT")); break;
+      default: out.println(F("unknown")); break;
+    }
+  } else {
+    out.println(F("n/a"));
+  }
+
+  uint64_t capacityBytes = cardOk ? (uint64_t)ci.sectorCount * 512ULL : 0;
+  out.print(F("Capacity:          "));
+  if (cardOk) {
+    diagPrintBytes(out, capacityBytes);
+    out.println();
+  } else {
+    out.println(F("n/a"));
+  }
+
+  out.print(F("Free space:        "));
+  if (cardOk && ci.clusterCount > 0 && ci.freeClusters > 0) {
+    // CARD_INFO carries no cluster size: derive it from the volume geometry,
+    // snapped to the 512 B sector (same as the Python ports and the gateway).
+    uint64_t approx = capacityBytes / ci.clusterCount;
+    uint64_t clusterBytes = ((approx + 256) / 512) * 512;
+    diagPrintBytes(out, (uint64_t)ci.freeClusters * clusterBytes);
+    out.println();
+  } else if (cardOk && ci.freeClusters == 0) {
+    out.println(F("unknown")); // 0 = scan pending / card full
+  } else {
+    out.println(F("n/a"));
+  }
+#else
+  out.println(F("Firmware version:  n/a (build flavor)"));
+  out.println(F("SD card detected:  n/a (build flavor)"));
+  out.println(F("Filesystem:        n/a (build flavor)"));
+  out.println(F("Capacity:          n/a (build flavor)"));
+  out.println(F("Free space:        n/a (build flavor)"));
+#endif
+
+  out.print(F("I2C address:       0x"));
+  if (_addr < 0x10) out.print('0');
+  out.println((unsigned int)_addr, HEX);
+
+  out.print(F("I2C speed:         "));
+  out.print(_sclHz / 1000UL);
+  out.println(F(" kHz (configured)"));
+
+  out.print(F("Communication:     "));
+  out.println((statusOk && st.error == MICROSDEXP_ERR_NONE) ? F("OK") : F("CHECK"));
+}

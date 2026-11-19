@@ -121,6 +121,10 @@ class I2CmicroSD {
   MicroSDExpError lastError() const;   // result of the most recent call
   MicroSDExpError stickyError() const; // first failure since clearError()
   void clearError();                   // reset lastError() and stickyError()
+  // One-page health report for troubleshooting. Writes to any Print stream
+  // (Serial, a file, ...): no String, no Serial dependency. Safe to call even
+  // when begin() failed — fields that could not be read show up as n/a.
+  void diagnostics(Print &out);
   bool fileOpen() const;
 
  private:

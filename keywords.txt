@@ -39,6 +39,7 @@ rmdir	KEYWORD2
 remove	KEYWORD2
 listDir	KEYWORD2
 cardInfo	KEYWORD2
+diagnostics	KEYWORD2
 version	KEYWORD2
 firmwareBanner	KEYWORD2
 firmwareClockHz	KEYWORD2
