@@ -11,9 +11,9 @@ only the HTTP layer differs.
 | Server | `WebServer g_server(80); g_server.begin();` | `AsyncWebServer g_server(80); g_server.begin();` |
 | Loop | `g_server.handleClient();` | `delay(10);` (AsyncTCP owns its task) |
 | Handler | `void h()` reads `g_server.arg("DIR")` | `void h(AsyncWebServerRequest *req)` reads `req->hasParam / getParam` |
-| Download | `g_server.sendContent(buf,n)` chunk loop | `req->beginResponseStream(mime)` + `stream->write()` |
+| Download | `g_server.sendContent(buf,n)` chunk loop | `req->beginResponse(mime, sz, fill callback)` |
 | Upload | `HTTP_POST` + `handleUploadPiece` (START/WRITE/END/ABORTED) | `onUpload(req, filename, index, data, len, final)` + final `handleUploadPost` |
-| Abort | client disconnect detected via `client.connected()` + 200 ms `setTimeout` | AsyncTCP drops the response; `stream->write()!=n` → `fileClose()` |
+| Abort | client disconnect detected via `client.connected()` + 200 ms `setTimeout` | AsyncTCP drops the response; the module's 5 s idle-flush closes the file and the next open's barrier resyncs |
 | Threads | one (loop task) | two (loop task idle + AsyncTCP task serving) |
 
 ## Why two?
@@ -37,7 +37,7 @@ and concurrency, not raw I2C throughput.
 /                          GET   Explorer shell (status °F, free space, tabs)
 //listSDCard?DIR=/        GET   Paged directory table + upload form
 /upload?dest=/            POST  Multipart streaming (openFile "w" -> fileWrite -> fileClose)
-/download?file=/…         GET   Streams a file (AsyncResponseStream)
+/download?file=/…         GET   Streams a file (callback chunk response)
 /deleteFile               POST  module remove() + 303 redirect
 /action/mkdir  /action/rmdir  /action/append   POST
 /api/status /api/version /api/info /api/temp /api/size /api/exists  GET  JSON

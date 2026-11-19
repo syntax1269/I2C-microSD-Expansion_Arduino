@@ -199,12 +199,13 @@ static void redirect303(AsyncWebServerRequest *req, const char *loc) {
 // (ESPAsyncWebServer docs) — the module read *is* the data source, so one
 // short read per fill is the intended pattern.
 //
-// Abort story (Async): if the client dies, the engine simply stops calling
-// the callback and deletes the response. The RAII guard below owns the
-// module MicroSDExpFile * (captured by value into the lambda) and fileClose()s it on
-// destruction, so an aborted 5.6 MB download frees the module without a
-// wedged socket. Unlike the sync demo, no client.connected() poll or 200 ms
-// socket-timeout guard is needed.
+// Abort story (Async): if the client dies, the engine stops calling the fill
+// callback and deletes the response. The file is closed at EOF by the callback
+// below; on an aborted transfer it stays open until the module's 5 s bus-idle
+// flush closes it and advances opDone. The next open's CLOSE_FLUSH barrier
+// (gated on a >4 s gap) resynchronises, so no handle leaks permanently.
+// Unlike the sync demo there is no client.connected() poll or 200 ms
+// socket-timeout guard here.
 // Watchdog (found by two-shell capture 2026-11-07): the previous blocking
 // stream->write loop starved async_tcp (task_wdt -> reboot). Feeding alone
 // was not enough because the loop occupied the TCP task for minutes; the
