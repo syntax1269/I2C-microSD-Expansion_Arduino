@@ -5,6 +5,17 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.41] - 2026-11-18
+
+### Fixed
+
+- **Corrected a false EEPROM claim in two examples.** Firmware confirms that
+  `SET_MODE` applies the mode immediately in RAM and only marks an EEPROM slot
+  dirty; the NVM write happens solely on the explicit `SAVEEEPROM` command.
+  `NeoPixelBlit` and `BitBangScript` no longer claim that a mode change queues an
+  EEPROM write, and their unjustified `delay(150)` calls were removed. The
+  README/wiki contract (RAM-only applies, explicit save) was correct.
+
 ## [0.1.40] - 2026-11-18
 
 ### Fixed

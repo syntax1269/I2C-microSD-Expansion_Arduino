@@ -65,9 +65,8 @@ void setup() {
     Serial.println(F("NeoPixelBlit: setPinMode FAILED (pin must be PA5, PB2 or PB3)"));
     return;
   }
-  // The mode change queues an EEPROM write on the module; the NVM write halts
-  // its CPU for a few ms, so give it room before the first frame.
-  delay(150);
+  // The mode change applies immediately in RAM - no EEPROM write happens
+  // here. Persistence is explicit: call savePINMode() once when final.
   // Zero the workspace: the module sends all buffered bytes, so a longer frame
   // from an earlier run would otherwise leave stale pixels behind this one.
   microSDexp.bitbangClear();
