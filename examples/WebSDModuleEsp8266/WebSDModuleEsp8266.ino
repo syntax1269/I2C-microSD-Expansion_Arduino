@@ -176,7 +176,7 @@ static void handleRoot() {
   g_server.sendContent("<!DOCTYPE html><html><head><title>module Esp8266</title></head><body>");
   g_server.sendContent("<h2>ESP01-S I²C microSD Expansion</h2>");
   char b[128];
-  snprintf(b, sizeof(b), "<p>module <b>0x6E</b> fw <b>%s</b> SDA0/SCL2 1MHz</p>", v);
+  snprintf(b, sizeof(b), "<p>module <b>0x6E</b> fw <b>%s</b> SDA0/SCL2 1MHz</p>", H1(v));
   g_server.sendContent(b);
   g_server.sendContent("<p><a href='/listSDCard?DIR=/'>Files</a> <a href='/api/info'>/api/info</a> <a href='/api/version'>/api/version</a> <a href='/api/status'>/api/status</a> <a href='/api/temp'>/api/temp</a></p>");
   g_server.sendContent("<form method='POST' action='/upload' enctype='multipart/form-data'><div class=drop id=dropUpload><input type='file' name='file' id=fileInput> <button type='submit'>Upload to /</button></div></form>");
