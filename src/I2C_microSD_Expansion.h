@@ -2,7 +2,9 @@
 #define I2C_MICROSD_EXPANSION_H
 // I2C_microSD_Expansion.h — public header for the I²C microSD Expansion
 // Arduino host library. Zero heap, fixed buffers, no String, no Serial.
-// One open file at a time by design.
+// One open file at a time by design. Not reentrant or interrupt-safe: use one
+// instance from one call site; the single file handle and shared staging
+// buffer are not protected against nested calls.
 #include <Arduino.h>
 #include "protocol.h"
 #include "I2C_microSD_Expansion_Config.h"
@@ -37,6 +39,7 @@ class I2CmicroSD {
   // Probe the module at the given I2C address and clock speed.
   // Returns true when the module answers STATUS.
   bool begin(uint8_t address = I2CMICROSD_DEFAULT_ADDRESS, uint32_t clockHz = 400000);
+  uint8_t address() const;  // address actually bound by begin() (incl. fallback)
   void setPollInterval(uint16_t ms);
   // Bytes requested per READ drain, clamped to 1..I2CMICROSD_READ_CHUNK_MAX.
   // Raise to 256 only after the host Wire receive buffer is enlarged

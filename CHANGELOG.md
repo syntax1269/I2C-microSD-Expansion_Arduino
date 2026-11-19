@@ -5,6 +5,19 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.36] - 2026-11-18
+
+### Added
+
+- **`address()` accessor.** Returns the I²C address actually bound by `begin()`,
+  including a validated fallback, so a sketch can detect a re-addressed module.
+
+### Documentation
+
+- Stated in the header and README that the library is **not reentrant or
+  interrupt-safe**: one instance, one call site. The single file handle and
+  shared staging buffer are not protected against nested calls.
+
 ## [0.1.35] - 2026-11-18
 
 ### Fixed

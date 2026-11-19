@@ -27,6 +27,9 @@ at all.
 One file is open at a time (by design). `close()` waits until the data is
 actually committed to the card — no surprises on power-off.
 
+Not reentrant or interrupt-safe: use one instance from one call site. The single
+file handle and shared staging buffer are not protected against nested calls.
+
 ## 2. Quick start
 
 ```cpp
@@ -112,6 +115,15 @@ Probe the module on the I²C bus. Returns `true` when the module responds.
 
 ```cpp
 if (!microSDexp.begin(0x6E, 400000)) { /* handle error */ }
+```
+
+### `address()`
+
+Returns the I²C address `begin()` actually bound — useful for detecting that a
+configured address was replaced by a validated fallback:
+
+```cpp
+if (microSDexp.address() != 0x6E) { /* module is re-addressed */ }
 ```
 
 ### `setPollInterval(ms)`

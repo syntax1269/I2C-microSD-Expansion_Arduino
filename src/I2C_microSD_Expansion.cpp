@@ -54,6 +54,10 @@ I2CmicroSD::I2CmicroSD()
   }
 }
 
+uint8_t I2CmicroSD::address() const {
+  return _addr;
+}
+
 void I2CmicroSD::setPollInterval(uint16_t ms) {
   _pollMs = ms;
 }
