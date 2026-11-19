@@ -23,6 +23,17 @@ static uint8_t g_shared[32];
 static uint8_t g_shared[128];
 #endif
 
+// Cheap dotted-token test for the CMD_VERSION answer; avoids string.h.
+static bool hasVersionToken(const char *s) {
+  bool dot = false;
+  bool digit = false;
+  for (; *s; ++s) {
+    if (*s == '.') dot = true;
+    if (*s >= '0' && *s <= '9') digit = true;
+  }
+  return dot && digit;
+}
+
 I2CmicroSD::I2CmicroSD()
     : _addr(I2CMICROSD_DEFAULT_ADDRESS),
       _sclHz(0),
@@ -197,14 +208,25 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
     _lastError = MICROSDEXP_OK;
     return true;
   }
+  // Fallback for re-addressed modules only. A bare 12-byte STATUS reply is not
+  // enough to adopt an address: require a rev-2 STATUS frame with bounded
+  // state/error, and (in builds with the version API) a dotted version token.
   for (uint8_t addr = 0x6A; addr <= 0x6F; addr++) {
     if (addr == address) continue;
     uint8_t saved = _addr;
     _addr = addr;
-    if (readStatus(st)) {
-      _addr = addr;
+    bool plausible = readStatus(st) && st.rev == 2 &&
+                     st.state <= MICROSDEXP_ST_OVERFLOW &&
+                     st.error <= MICROSDEXP_ERR_OVERFLOW;
+#if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
+    if (plausible) {
+      char ver[I2CMICROSD_VERSION_BANNER_BYTES];
+      plausible = version(ver, sizeof(ver)) > 0 && hasVersionToken(ver);
+    }
+#endif
+    if (plausible) {
       _lastError = MICROSDEXP_OK;
-      return true;
+      return true;                     // _addr stays on the confirmed address
     }
     _addr = saved;
   }

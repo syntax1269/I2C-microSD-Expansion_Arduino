@@ -91,7 +91,7 @@ module `STATUS.error` values (`NONE/NO_FILE/OPEN/CARD/QUEUE/INVALID/OVERFLOW`) m
 
 ## Bus-busy recovery
 
-`begin()` is side-effect-free on the bus: it only does read-only STATUS probes at `0x6E` then `0x6A–0x6F`. If a NACK/timeout leaves SDA stuck low, the optional `recoverBus()` method sends 9 general-call writes to address `0x00` — **best-effort only**: other general-call-capable slaves may respond and some cores reject `0x00` outright, so it is never called automatically. A true 9-clock + STOP recovery needs pin wiggling `Wire` can't express; implement it on platforms that expose raw SDA/SCL pins.
+`begin()` is side-effect-free on the bus: it only does read-only STATUS probes at `0x6E` then `0x6A–0x6F`. A fallback address in that range is adopted only if the reply is a rev-2 STATUS frame with bounded state/error *and* (in builds with the version API) CMD `0x0F` returns a dotted version token; a random 12-byte responder is not enough. If a NACK/timeout leaves SDA stuck low, the optional `recoverBus()` method sends 9 general-call writes to address `0x00` — **best-effort only**: other general-call-capable slaves may respond and some cores reject `0x00` outright, so it is never called automatically. A true 9-clock + STOP recovery needs pin wiggling `Wire` can't express; implement it on platforms that expose raw SDA/SCL pins.
 
 ## Paths
 

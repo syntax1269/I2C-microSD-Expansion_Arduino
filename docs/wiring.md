@@ -24,7 +24,7 @@ the same bus).
   Never feed 5 V into the 3.3 V net. Power the host from its own supply
   with common GND.
 - **Pull-ups:** **3.3k fitted on module** (Fm+ sized). Leave them fitted; cut the underside trace only if the host supplies its own. Add no externals.
-- **Address:** default `0x6E`. The module honors live `I2C_SET_ADDR` (`0x6A–0x6F`); the library probes `0x6E` first, then the range, and `begin(addr, sclHz)` can pin a specific address.
+- **Address:** default `0x6E`. The module honors live `I2C_SET_ADDR` (`0x6A–0x6F`); `begin()` probes `0x6E` first, then the range, but adopts a fallback address only after confirming a rev-2 STATUS frame with bounded state/error and a dotted version token — an unrelated 12-byte responder is not mistaken for the module. `begin(addr, sclHz)` can pin a specific address.
 
 ## Speeds (measured)
 

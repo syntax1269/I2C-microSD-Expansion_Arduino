@@ -5,6 +5,17 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.35] - 2026-11-18
+
+### Fixed
+
+- **`begin()` no longer adopts arbitrary devices from the fallback address
+  scan.** Previously any address in `0x6A`–`0x6F` that returned 12 bytes to
+  STATUS was bound as the module. A fallback address must now present a rev-2
+  STATUS frame with bounded state/error, and (in builds with the version API)
+  a dotted version token from CMD `0x0F`, before it is adopted. The configured
+  address is still probed first and unchanged.
+
 ## [0.1.34] - 2026-11-18
 
 ### Changed
