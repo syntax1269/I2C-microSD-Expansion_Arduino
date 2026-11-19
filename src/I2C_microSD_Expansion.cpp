@@ -1157,8 +1157,7 @@ size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
     delay(_pollMs);
   }
   _lastError = MICROSDEXP_OK;
-  _written = (uint32_t)got;
-  return got;
+  return got;                       // read length is the return value; _written is write-only
 }
 
 bool I2CmicroSD::sync() {

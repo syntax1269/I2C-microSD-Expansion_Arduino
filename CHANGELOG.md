@@ -5,6 +5,16 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.39] - 2026-11-18
+
+### Fixed
+
+- **`read()` no longer stores its byte count in `_written`.** That member tracks
+  bytes written for the open file and is used by `sync()` to compute its commit
+  target. The read path was overwriting it with bytes read; the assignment is
+  removed because `read()` already returns the length. This also prevents a
+  corrupt commit target if `read()` is called on a write handle.
+
 ## [0.1.38] - 2026-11-18
 
 ### Fixed
