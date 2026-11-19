@@ -41,8 +41,10 @@
 // CIRUIT (breadboard or PCB, no external shifter — the module PCB level-
 // shifts both sides: 3.3 V rail to the SD side, host 3.3/5 V logic accepted)
 //   ESP32 GPIO21 (SDA) ── PA2 (SDA)   module 0x6E
-//   ESP32 GPIO22 (SCL) ── PA3 (SCL)   no external pull-ups (none fitted, use host internal)
+//   ESP32 GPIO22 (SCL) ── PA3 (SCL)
 //   GND common, module powered from 5V OR 3.3V (one only, never both).
+//   Pull-ups: 3.3k fitted on module (Fm+ sized); cut the underside trace
+//   if the host also supplies its own.
 //   microSDexp.begin(0x6E, 400000) below picks Fm; use 100000 for Sm or 1000000
 //   for Fm+. ATtiny85 Tinyi2cStorage is ≤100 kHz only (see docs/protocol.md).
 //
