@@ -145,12 +145,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [0.1.31] - 2026-11-18
 
 ### Fixed
-- **Global `File` typedef removed.** `openFile()` and the four C-style helpers
-  (`fileWrite`, `fileRead`, `fileSync`, `fileClose`) now take/return
-  `MicroSDExpFile *` directly instead of aliasing a global `File` type. Sketches
-  that also include `SD.h` or an `FS.h`-based component no longer hit a
-  conflicting-declaration error. All shipped examples and tests were updated.
-
 - **`version()` against firmware >= 18.8.0.** CMD 0x0F answers with a 112-byte
   banner whose first line is the measured clock; the old 16-byte read returned
   `"20000000"` instead of the version. `version()` now scans the full banner
