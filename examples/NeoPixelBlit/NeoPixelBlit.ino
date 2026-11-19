@@ -26,7 +26,7 @@
 // PB2 (HW v3 header) or PB3.
 #define NEO_PIN MICROSDEXP_PIN_PA5
 #define NEO_COUNT 8  // pixels in your strip
-// Frame time (7 px ~ 210 us) plus the WS2812B latch reset (~300 us), rounded
+// Frame time (8 px ~ 256 us) plus the WS2812B latch reset (~300 us), rounded
 // up to whole milliseconds.
 #define FRAME_MS (2 + (NEO_COUNT * 32) / 1000)
 

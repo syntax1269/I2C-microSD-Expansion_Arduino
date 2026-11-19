@@ -38,15 +38,15 @@
 //   upload is special→ the two-callback multipart streaming pair (see
 //                      handleUploadPiece/handleUploadPost comments).
 //
-// CIRUIT (breadboard or PCB, no external shifter — the module PCB level-
+// CIRCUIT (breadboard or PCB, no external shifter — the module PCB level-
 // shifts both sides: 3.3 V rail to the SD side, host 3.3/5 V logic accepted)
 //   ESP32 GPIO21 (SDA) ── PA2 (SDA)   module 0x6E
 //   ESP32 GPIO22 (SCL) ── PA3 (SCL)
 //   GND common, module powered from 5V OR 3.3V (one only, never both).
 //   Pull-ups: 3.3k fitted on module (Fm+ sized); cut the underside trace
 //   if the host also supplies its own.
-//   microSDexp.begin(0x6E, 400000) below picks Fm; use 100000 for Sm or 1000000
-//   for Fm+. ATtiny85 Tinyi2cStorage is ≤100 kHz only (see docs/protocol.md).
+//   g_microSDexp.begin(MICROSDEXP_ADDR, 1000000) below picks Fm+; use 400000
+//   for Fm or 100000 for Sm. ATtiny85 Tinyi2cStorage is ≤100 kHz only.
 //
 // CURL SMOKE TESTS (replace <ip> with the DHCP serial line)
 //   curl -s http://<ip>/api/version

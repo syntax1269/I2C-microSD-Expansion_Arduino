@@ -16,7 +16,7 @@ Wiring: ESP32 `GPIO21=SDA`, `GPIO22=SCL` → module `PA2/PA3`, common GND,
 power the module from **5V *or* 3.3V (one only, never both)**, module `0x6E`.
 No external shifter is needed (the module PCB carries NVT2002 5 V/3.3 V handling).
 The module ships with **3.3k pull-ups fitted** (sized for Fm+/1 MHz); cut its underside
-trace if your host already supplies pull-ups. Library `microSDexp.begin(0x6E, 400000)`.
+trace if your host already supplies pull-ups. Library `microSDexp.begin(MICROSDEXP_ADDR, 1000000)`.
 
 ## Bench results (ESP32 @ 400 kHz, DHCP 10.9.50.188)
 
