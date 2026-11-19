@@ -16,6 +16,10 @@ only the HTTP layer differs.
 | Abort | client disconnect detected via `client.connected()` + 200 ms `setTimeout` | AsyncTCP drops the response; the module's 5 s idle-flush closes the file and the next open's barrier resyncs |
 | Threads | one (loop task) | two (loop task idle + AsyncTCP task serving) |
 
+> **Security:** this demo has no authentication and is intended for a
+> trusted LAN only. Dynamic filenames and `DIR` arguments are HTML-, URL-
+> and JSON-escaped before rendering, but the endpoints themselves are open.
+
 ## Why two?
 
 The sync `WebServer` is the Arduino standard — simplest, already

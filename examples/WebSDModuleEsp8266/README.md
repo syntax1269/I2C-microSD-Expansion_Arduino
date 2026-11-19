@@ -5,6 +5,10 @@ ESP8266 twin of `examples/WebSDModule/` (ESP32). Same Explorer GUI, same
 `client.connected()` download. ESP01-S pins are sketched here, not in the
 library: `Wire.begin(0, 2)` (SDA GPIO0 / SCL GPIO2) before `microSDexp.begin()`.
 
+> **Security:** this demo has no authentication and is intended for a
+> trusted LAN only. Dynamic filenames and `DIR` arguments are HTML-, URL-
+> and JSON-escaped before rendering, but the endpoints themselves are open.
+
 ## Build / flash (COM5, manual esptool — tool-esptool drops 26 MHz)
 
 ```sh

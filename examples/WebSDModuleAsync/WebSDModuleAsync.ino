@@ -121,6 +121,79 @@ static void copyUri(AsyncWebServerRequest *req, char *dst, size_t cap) {
   dst[n] = '\0';
 }
 
+
+// --- Output escaping -------------------------------------------------------
+// Filenames and DIR arguments come from the card or the request. Never place
+// them in HTML, attributes, JS literals or JSON without encoding first.
+static void htmlEscape(const char *src, char *dst, size_t cap) {
+  size_t o = 0;
+  if (cap == 0) return;
+  for (const char *p = src; *p && o + 6 < cap; ++p) {
+    switch (*p) {
+      case '&': memcpy(dst + o, "&amp;", 5); o += 5; break;
+      case '<': memcpy(dst + o, "&lt;", 4); o += 4; break;
+      case '>': memcpy(dst + o, "&gt;", 4); o += 4; break;
+      case '"': memcpy(dst + o, "&quot;", 6); o += 6; break;
+      case '\'': memcpy(dst + o, "&#39;", 5); o += 5; break;
+      default: dst[o++] = *p;
+    }
+  }
+  dst[o] = '\0';
+}
+
+// Percent-encode for href/query components and JavaScript string literals.
+static void urlEncode(const char *src, char *dst, size_t cap) {
+  static const char hex[] = "0123456789ABCDEF";
+  size_t o = 0;
+  if (cap == 0) return;
+  for (const char *p = src; *p && o + 3 < cap; ++p) {
+    unsigned char c = (unsigned char)*p;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
+        c == '~' || c == '/') {
+      dst[o++] = (char)c;
+    } else {
+      dst[o++] = '%';
+      dst[o++] = hex[c >> 4];
+      dst[o++] = hex[c & 0x0F];
+    }
+  }
+  dst[o] = '\0';
+}
+
+static void jsonEscape(const char *src, char *dst, size_t cap) {
+  size_t o = 0;
+  if (cap == 0) return;
+  for (const char *p = src; *p && o + 6 < cap; ++p) {
+    unsigned char c = (unsigned char)*p;
+    switch (c) {
+      case '"': memcpy(dst + o, "\\\"", 2); o += 2; break;
+      case '\\': memcpy(dst + o, "\\\\", 2); o += 2; break;
+      case '\n': memcpy(dst + o, "\\n", 2); o += 2; break;
+      case '\r': memcpy(dst + o, "\\r", 2); o += 2; break;
+      case '\t': memcpy(dst + o, "\\t", 2); o += 2; break;
+      case '<': memcpy(dst + o, "\\u003c", 6); o += 6; break;
+      case '>': memcpy(dst + o, "\\u003e", 6); o += 6; break;
+      case '&': memcpy(dst + o, "\\u0026", 6); o += 6; break;
+      default: dst[o++] = (char)c;
+    }
+  }
+  dst[o] = '\0';
+}
+
+// Distinct slots so several values can be escaped in one snprintf call.
+static char g_html[3][MAX_PATH];
+static char g_url[3][MAX_PATH];
+static char g_json[3][MAX_PATH];
+#define H1(s) htmlEscape((s), g_html[0], sizeof(g_html[0]))
+#define H2(s) htmlEscape((s), g_html[1], sizeof(g_html[1]))
+#define H3(s) htmlEscape((s), g_html[2], sizeof(g_html[2]))
+#define U1(s) urlEncode((s), g_url[0], sizeof(g_url[0]))
+#define U2(s) urlEncode((s), g_url[1], sizeof(g_url[1]))
+#define U3(s) urlEncode((s), g_url[2], sizeof(g_url[2]))
+#define J1(s) jsonEscape((s), g_json[0], sizeof(g_json[0]))
+#define J2(s) jsonEscape((s), g_json[1], sizeof(g_json[1]))
+
 static size_t boundedLen(const char *p) {
   size_t n = 0;
   while (p != nullptr && p[n] != '\0' && n < MAX_PATH) n++;
@@ -272,7 +345,7 @@ static void serveFile(AsyncWebServerRequest *req, const char *path, bool downloa
     char da[320];
     char base[MAX_PATH];
     baseOf(path, base, sizeof(base));
-    snprintf(da, sizeof(da), "attachment; filename=\"%s\"", base);
+    snprintf(da, sizeof(da), "attachment; filename=\"%s\"", U1(base));
     res->addHeader("Content-Disposition", da);
   }
   req->send(res);
@@ -366,10 +439,10 @@ static void handleRoot(AsyncWebServerRequest *req) {
     joinPath(dir, g_entries[i].name, entry, sizeof(entry));
     int k = g_entries[i].isDir ? snprintf(table + tn, sizeof(table) - (size_t)tn,
                                           "<tr><td>[D]</td><td><a href='/listSDCard?DIR=%s'>%s/</a></td><td>---</td></tr>",
-                                          entry, g_entries[i].name)
+                                          U1(entry), H2(g_entries[i].name))
                                : snprintf(table + tn, sizeof(table) - (size_t)tn,
                                           "<tr><td>[F]</td><td><a href='/download?file=%s'>%s</a></td><td>%lu</td></tr>",
-                                          entry, g_entries[i].name,
+                                          U1(entry), H2(g_entries[i].name),
                                           (unsigned long)g_entries[i].size);
     if (k <= 0) break;
     tn += k;
@@ -511,13 +584,13 @@ static void handleList(AsyncWebServerRequest *req) {
                    "<h2 style='margin:0'>%s</h2>"
                    "<input id=q placeholder='Search in this folder…' style='max-width:260px'>"
                    "</div><div class=crumbs id=crumbs></div>",
-                   dir, kCss, dir, dir);
+                   H1(dir), kCss, H2(dir), H3(dir));
   if (n < 0) n = 0;
   char parent[MAX_PATH];
   dirOf(dir, parent, sizeof(parent));
   if (!(dir[0] == '/' && dir[1] == '\0')) {
     snprintf(html + n, sizeof(html) - (size_t)n,
-             "<p><a href='/listSDCard?DIR=%s'>&#8592; Up</a></p>", parent);
+             "<p><a href='/listSDCard?DIR=%s'>&#8592; Up</a></p>", U1(parent));
   }
   n += (int)strlen(html + n);
   uint8_t total = g_microSDexp.listDir(dir, g_entries, MAX_ENTRIES);
@@ -538,13 +611,13 @@ static void handleList(AsyncWebServerRequest *req) {
       if (g_entries[i].isDir) {
         snprintf(row, sizeof(row),
                  "<tr><td>[D]</td><td>---</td><td><a href='./listSDCard?DIR=%s'>%s/</a></td><td>---</td></tr>",
-                 entry, g_entries[i].name);
+                 U1(entry), H2(g_entries[i].name));
       } else {
         snprintf(row, sizeof(row),
                  "<tr><td>[F]</td><td><form method='POST' action='/deleteFile' style='display:inline'>"
                  "<input type='hidden' name='file' value='%s'><button>Del</button></form></td>"
                  "<td><a href='/download?file=%s'>%s</a></td><td>%lu</td></tr>",
-                 entry, entry, g_entries[i].name, (unsigned long)g_entries[i].size);
+                 U1(entry), H2(entry), H3(g_entries[i].name), (unsigned long)g_entries[i].size);
       }
       snprintf(html + n, sizeof(html) - (size_t)n, "%s", row);
       n += (int)strlen(html + n);
@@ -569,7 +642,7 @@ static void handleList(AsyncWebServerRequest *req) {
            "const f=e.dataTransfer.files[0];if(!f)return;const fd=new FormData();fd.append('file',f);"
            "const r=await fetch('/upload?dest=%s',{method:'POST',body:fd});const t=await r.text();alert(t);});"
            "</script></body></html>",
-           page, totalPages, dir, dir, dir);
+           page, totalPages, H1(dir), H2(dir), U1(dir));
   req->send(200, "text/html", String(html));
 }
 
@@ -590,7 +663,7 @@ static void handleDelete(AsyncWebServerRequest *req) {
     static char parent[MAX_PATH];
     dirOf(path, parent, sizeof(parent));
     static char loc[300];
-    snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", parent);
+    snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", U1(parent));
     redirect303(req, loc);
   } else {
     req->send(500, "text/plain", "Failed to delete file");
@@ -609,7 +682,7 @@ static void handleMkdir(AsyncWebServerRequest *req) {
   }
   if (g_microSDexp.mkdir(dir)) {
     static char loc[300];
-    snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", dir);
+    snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", U1(dir));
     redirect303(req, loc);
   } else {
     req->send(500, "text/plain", "Failed to mkdir");
@@ -628,7 +701,7 @@ static void handleRmdir(AsyncWebServerRequest *req) {
     static char parent[MAX_PATH];
     dirOf(dir, parent, sizeof(parent));
     static char loc[300];
-    snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", parent);
+    snprintf(loc, sizeof(loc), "/listSDCard?DIR=%s", U1(parent));
     redirect303(req, loc);
   } else {
     req->send(500, "text/plain", "Failed to rmdir (empty?)");
@@ -757,7 +830,7 @@ static void handleNotFound(AsyncWebServerRequest *req) {
     return;
   }
   char row[512];
-  snprintf(row, sizeof(row), "Not found: %s\nMethod: %s\nArgs: %d", uri,
+  snprintf(row, sizeof(row), "Not found: %s\nMethod: %s\nArgs: %d", H1(uri),
            req->method() == HTTP_GET ? "GET" : "POST",
            (int)req->params());
   req->send(404, "text/html", String(row));
@@ -786,7 +859,7 @@ static void handleApiVersion(AsyncWebServerRequest *req) {
     return;
   }
   char b[64];
-  snprintf(b, sizeof(b), "{\"version\":\"%s\"}", v);
+  snprintf(b, sizeof(b), "{\"version\":\"%s\"}", J1(v));
   req->send(200, "application/json", String(b));
 }
 
@@ -824,7 +897,7 @@ static void handleApiSize(AsyncWebServerRequest *req) {
   char path[MAX_PATH];
   copyArg(req, "file", path, sizeof(path));
   char b[320];
-  snprintf(b, sizeof(b), "{\"file\":\"%s\",\"size\":%lu,\"exists\":%d}", path,
+  snprintf(b, sizeof(b), "{\"file\":\"%s\",\"size\":%lu,\"exists\":%d}", J1(path),
            (unsigned long)g_microSDexp.fileSize(path),
            g_microSDexp.exists(path) ? 1 : 0);
   req->send(200, "application/json", String(b));
@@ -834,7 +907,7 @@ static void handleApiExists(AsyncWebServerRequest *req) {
   char path[MAX_PATH];
   copyArg(req, "file", path, sizeof(path));
   char b[320];
-  snprintf(b, sizeof(b), "{\"file\":\"%s\",\"exists\":%d,\"isDirectory\":%d}", path,
+  snprintf(b, sizeof(b), "{\"file\":\"%s\",\"exists\":%d,\"isDirectory\":%d}", J1(path),
            g_microSDexp.exists(path) ? 1 : 0,
            g_microSDexp.isDirectory(path) ? 1 : 0);
   req->send(200, "application/json", String(b));
@@ -849,12 +922,12 @@ static void handleApiList(AsyncWebServerRequest *req) {
   }
   uint8_t n = g_microSDexp.listDir(dir, g_entries, MAX_ENTRIES);
   static char out[2048];
-  int m = snprintf(out, sizeof(out), "{\"dir\":\"%s\",\"count\":%u,\"entries\":[", dir, n);
+  int m = snprintf(out, sizeof(out), "{\"dir\":\"%s\",\"count\":%u,\"entries\":[", J1(dir), n);
   if (m < 0) m = 0;
   for (uint8_t i = 0; i < n; i++) {
     int k = snprintf(out + m, sizeof(out) - (size_t)m,
                      "%s{\"isDir\":%s,\"name\":\"%s\",\"size\":%lu}", i ? "," : "",
-                     g_entries[i].isDir ? "true" : "false", g_entries[i].name,
+                     g_entries[i].isDir ? "true" : "false", J2(g_entries[i].name),
                      (unsigned long)g_entries[i].size);
     if (k <= 0) break;
     m += k;

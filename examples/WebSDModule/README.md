@@ -4,6 +4,10 @@ ESP32 Wi-Fi WebServer streaming I2C SD-card files (adapted from the legacy
 ESP8266 demo, `Legacy_Code/ESP8266_i2c-sdcard_webserver`, but on the v18.7.6
 module + this library — not the legacy sync protocol).
 
+> **Security:** this demo has no authentication and is intended for a
+> trusted LAN only. Dynamic filenames and `DIR` arguments are HTML-, URL-
+> and JSON-escaped before rendering, but the endpoints themselves are open.
+
 ## Run
 
 ```cpp
