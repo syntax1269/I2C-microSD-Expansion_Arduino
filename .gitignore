@@ -4,3 +4,5 @@ build/
 *.hex
 *.elf
 .direnv
+# staged by scripts/select_sketch.py
+src/_selected_sketch.ino
