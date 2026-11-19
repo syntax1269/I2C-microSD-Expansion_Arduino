@@ -201,14 +201,16 @@ for (uint8_t i = 0; i < n; i++) {
 
 ### `version()` / `temperatureK()` / `adcPA5()` / `cardInfo()`
 
-Read module status and card information.
+Read module status and card information. Both `temperatureK()` and
+`adcPA5()` return `0xFFFF` on any failure (bus error, short read, or an
+unavailable ADC channel), so check for that before using the value.
 
 ```cpp
 char ver[16];
 microSDexp.version(ver, sizeof(ver));   // e.g. "18.8.19"
 
-uint16_t temp = microSDexp.temperatureK();
-uint16_t adc  = microSDexp.adcPA5();    // 0xFFFF when not available
+uint16_t temp = microSDexp.temperatureK();  // 0xFFFF on error
+uint16_t adc  = microSDexp.adcPA5();    // 0xFFFF on error/unavailable
 
 CardInfo info;
 microSDexp.cardInfo(&info);   // mounted, FAT type, sectors, free clusters

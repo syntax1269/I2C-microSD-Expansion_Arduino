@@ -551,11 +551,11 @@ uint16_t I2CmicroSD::temperatureK() {
   uint8_t err = sendCmd(MICROSDEXP_CMD_TEMP_READ, nullptr, 0, false);
   if (err != 0) {
     _lastError = normalizeWire(err);
-    return 0;
+    return 0xFFFF;
   }
   if (receiveBytes(g_shared, 2) < 2) {
     _lastError = MICROSDEXP_INVALID;
-    return 0;
+    return 0xFFFF;
   }
   _lastError = MICROSDEXP_OK;
   return (uint16_t)g_shared[0] | ((uint16_t)g_shared[1] << 8);
@@ -565,11 +565,11 @@ uint16_t I2CmicroSD::adcPA5() {
   uint8_t err = sendCmd(MICROSDEXP_CMD_ADC_READ_PA5, nullptr, 0, false);
   if (err != 0) {
     _lastError = normalizeWire(err);
-    return 0;
+    return 0xFFFF;
   }
   if (receiveBytes(g_shared, 3) < 2) {
     _lastError = MICROSDEXP_INVALID;
-    return 0;
+    return 0xFFFF;
   }
   // 0xFF/0xFF marks an unavailable channel on this part.
   if (g_shared[0] == 0xFF && g_shared[1] == 0xFF) {
