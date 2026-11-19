@@ -1,4 +1,4 @@
-// MinimalNano.ino — Nano (ATmega328P) demo for -DI2CSDMODULE_MINIMAL builds.
+// NanoMinimal.ino — Nano (ATmega328P) demo for -DI2CSDMODULE_MINIMAL builds.
 // Only core APIs: begin, openFile("r"/"w"/"a"), fileRead/fileWrite/fileClose,
 // fileSize/exists/isDirectory. No mkdir/listDir/version/cardInfo etc.
 #include <I2C_microSD_Expansion.h>
