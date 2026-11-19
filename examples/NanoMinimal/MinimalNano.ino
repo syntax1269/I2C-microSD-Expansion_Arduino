@@ -19,6 +19,8 @@ void setup() {
   Wire.begin();  // A4/A5 defaults on Nano
   Serial.println("=== Nano minimal ===");
   if (!microSDexp.begin(0x6E, 400000)) { Serial.println("begin FAILED"); return; }
+  // Give the module time to finish mounting the card after power-up;
+  // the first write of a fresh boot otherwise races card initialisation.
   delay(8000);
   MicroSDExpFile *w = openFile(&microSDexp, "MINI64.BIN", "w");
   if (!w) { Serial.println("open w FAILED"); return; }

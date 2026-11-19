@@ -5,6 +5,17 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.40] - 2026-11-18
+
+### Fixed
+
+- **Tiny85 example build instructions are self-contained.** Replaced the dangling
+  "see platformio.ini tiny envs / docs" reference with the exact
+  `-DTinyi2cStorage` build flag and the `#define` alternative. The published
+  repository intentionally ships no PlatformIO configuration.
+- **Documented the 8-second wait in `NanoMinimal`.** It gives the module time to
+  finish mounting the card after power-up before the first write.
+
 ## [0.1.39] - 2026-11-18
 
 ### Fixed
