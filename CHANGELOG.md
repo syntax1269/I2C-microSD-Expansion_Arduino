@@ -5,6 +5,19 @@ All notable changes to the **I²C microSD Expansion Arduino host library** will 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.37] - 2026-11-18
+
+### Fixed
+
+- **Failed STATUS pre-reads no longer alias stale completions.** Every wait loop
+  captures `opDone` before submitting its command. If that pre-read fails, the
+  library now retries a bounded number of times and fails with
+  `MICROSDEXP_NO_MODULE` instead of falling back to `0` — a nonzero `opDone`
+  from an unrelated earlier operation would otherwise satisfy the
+  `opDone != baseline` test instantly and return a false success. Applies to
+  `legacyOp()`, `barrierCloseFlush()`, `format()`, `listDir()`, `appendChunk()`,
+  the `openWrite()` / `openRead()` retry loops, and `close()`.
+
 ## [0.1.36] - 2026-11-18
 
 ### Added

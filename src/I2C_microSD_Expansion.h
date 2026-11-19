@@ -119,6 +119,7 @@ class I2CmicroSD {
   bool fileOpen() const;
 
  private:
+  bool readOpDone(uint8_t &opDone);
   uint8_t  _addr;
   uint32_t _sclHz;
   uint16_t _pollMs;

@@ -3,7 +3,7 @@
 ## STATUS / opDone / latch
 
 - `STATUS (0x20)` returns a fixed **12-byte frame** from RAM: `rev | state | opDone | error | rxFree(2 LE) | txAvail(2 LE) | result(4 LE)`.
-- **ACK ≠ committed.** A `WRITE` accept (ACK) means "copied to RAM", never "on the card". Every op is tracked by `opDone` (a per-op sequence number the master captures *before* submitting, then polls until it advances). Write commit progress is `STATUS.result` (total bytes committed this boot); the library waits for `result >= base + written` before `close()` returns success.
+- **ACK ≠ committed.** A `WRITE` accept (ACK) means "copied to RAM", never "on the card". Every op is tracked by `opDone` (a per-op sequence number the master captures *before* submitting, then polls until it advances). The library takes that baseline with a bounded retry and fails with `MICROSDEXP_NO_MODULE` if the pre-read never succeeds — defaulting to `0` would alias an unrelated earlier completion as a fresh one. Write commit progress is `STATUS.result` (total bytes committed this boot); the library waits for `result >= base + written` before `close()` returns success.
 - **Legacy queries use the latch.** `FILE_SIZE`/`FILE_EXISTS`/`IS_DIRECTORY` (and their library wrappers) read `STATUS.result` *after* the op completes (sticky until the next op — v18.7.3). `osRead`-style sizing (`READ_FILE`) reads size first, then drains exactly that many bytes.
 - **Abrupt recovery.** After **5 s** of total bus silence the module idle-flushes + closes (FAT clean, card not busy) and advances `opDone` while the master is gone. The library gates its `CLOSE_FLUSH` barrier on a **>4 s** activity gap, so the first wait after a crash is never mis-tracked (see example `AbruptRecovery`).
 

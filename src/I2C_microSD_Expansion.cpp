@@ -256,6 +256,21 @@ bool I2CmicroSD::readStatus(StatusFrame &out) {
   return true;
 }
 
+// Bounded pre-read of opDone. Every wait loop captures the completion
+// counter BEFORE submitting its command; a failed read must never fall back
+// to 0, because any nonzero opDone would then look like a fresh completion.
+bool I2CmicroSD::readOpDone(uint8_t &opDone) {
+  StatusFrame st;
+  for (int i = 0; i < 4; i++) {
+    if (readStatus(st)) {
+      opDone = st.opDone;
+      return true;
+    }
+    if (i < 3) delay(_pollMs);
+  }
+  _lastError = MICROSDEXP_NO_MODULE;
+  return false;
+}
 int I2CmicroSD::waitForOpComplete(uint8_t doneBefore, uint32_t timeoutMs) {
   uint32_t start = millis();
   uint32_t limit = scaleTimeout(timeoutMs);
@@ -298,8 +313,8 @@ bool I2CmicroSD::waitForCommitted(uint32_t target, uint32_t timeoutMs) {
 // ---- Async file core ----------
 
 bool I2CmicroSD::barrierCloseFlush() {
-  StatusFrame st;
-  uint8_t db = readStatus(st) ? st.opDone : 0;
+  uint8_t db = 0;
+  if (!readOpDone(db)) return false;
   uint8_t err = sendCmd(MICROSDEXP_CMD_CLOSE_FLUSH, nullptr, 0, true);
   if (err != 0) return false;
   return waitForOpComplete(db, I2CMICROSD_OP_TIMEOUT_MS) == 0;
@@ -394,8 +409,8 @@ bool I2CmicroSD::submitFilename(const char *path) {
 // Legacy sync op: doneBefore -> 0x01 -> cmd ->
 // waitForOpComplete -> STATUS.result latch read after completion.
 int I2CmicroSD::legacyOp(uint8_t cmd, const char *path, uint32_t *resultOut) {
-  StatusFrame before;
-  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+  uint8_t doneBefore = 0;
+  if (!readOpDone(doneBefore)) { if (resultOut) *resultOut = 0; return 102; }
   if (!submitFilename(path)) return 100;
   if (sendCmd(cmd, nullptr, 0, true) != 0) return 101;
   int err = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
@@ -610,8 +625,8 @@ bool I2CmicroSD::format(uint8_t mode) {
     return false;
   }
   // Explicit-only (no token); guards live in sketch/UI.
-  StatusFrame before;
-  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+  uint8_t doneBefore = 0;
+  if (!readOpDone(doneBefore)) return false;
   g_shared[0] = mode;
   if (sendCmd(MICROSDEXP_CMD_FORMAT, g_shared, 1, true) != 0) return false;
   int err = waitForOpComplete(doneBefore, I2CMICROSD_FORMAT_TIMEOUT_MS);
@@ -632,8 +647,8 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
     if (!path) _lastError = MICROSDEXP_INVALID;
     return 0;
   }
-  StatusFrame before;
-  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+  uint8_t doneBefore = 0;
+  if (!readOpDone(doneBefore)) return 0;
   if (!submitFilename(path)) return 0;
   if (sendCmd(MICROSDEXP_CMD_LIST_DIR, nullptr, 0, true) != 0) return 0;
   int opErr = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
@@ -925,8 +940,8 @@ bool I2CmicroSD::openAppend(const char *path) {
 
 // One legacy append chunk: 0x01 path + 0x04 + payload (≤64 B), atomic.
 bool I2CmicroSD::appendChunk(const uint8_t *data, size_t len) {
-  StatusFrame before;
-  uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+  uint8_t doneBefore = 0;
+  if (!readOpDone(doneBefore)) return false;
   if (!submitFilename(_appendPath)) return false;
   if (sendCmd(MICROSDEXP_CMD_APPEND_FILE, data, len, true) != 0) return false;
   int err = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
@@ -943,8 +958,8 @@ bool I2CmicroSD::openWrite(const char *path) {
   _appendMode = false;
   for (int attempt = 0; attempt < 6; attempt++) {
     (void)barrierCloseFlush();
-    StatusFrame before;
-    uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+    uint8_t doneBefore = 0;
+    if (!readOpDone(doneBefore)) return false;
 
     I2C_BUS.beginTransmission(_addr);
     I2C_BUS.write(MICROSDEXP_CMD_OPEN_WRITE);
@@ -987,7 +1002,8 @@ bool I2CmicroSD::openRead(const char *path) {
   for (int attempt = 0; attempt < 6; attempt++) {
     (void)barrierCloseFlush();
     StatusFrame before;
-    uint8_t doneBefore = readStatus(before) ? before.opDone : 0;
+    uint8_t doneBefore = 0;
+    if (!readOpDone(doneBefore)) return false;
 
     I2C_BUS.beginTransmission(_addr);
     I2C_BUS.write(MICROSDEXP_CMD_OPEN_READ);
@@ -1167,8 +1183,12 @@ bool I2CmicroSD::close() {
     return true;
   }
   bool ok = sync();
-  StatusFrame st;
-  uint8_t db = readStatus(st) ? st.opDone : 0;
+  uint8_t db = 0;
+  if (!readOpDone(db)) {
+    _fileOpen = false;
+    _readStarted = false;
+    return false;
+  }
   uint8_t err = sendCmd(MICROSDEXP_CMD_CLOSE_FLUSH, nullptr, 0, true);
   if (err != 0) {
     _lastError = MICROSDEXP_CARD_ERR;
