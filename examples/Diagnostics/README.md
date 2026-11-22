@@ -21,7 +21,7 @@ Example output:
 I2C microSD Expansion
 ---------------------
 Module detected:   yes
-Firmware version:  18.8.23
+Firmware version:  <version>
 Protocol version:  2
 SD card detected:  yes
 Filesystem:        FAT32

@@ -28,7 +28,8 @@ typedef enum {
   MICROSDEXP_QUEUE_FULL,      // module request queue full
   MICROSDEXP_INVALID,         // Invalid argument (bad path, etc.)
   MICROSDEXP_OVERFLOW,        // module RX buffers full
-  MICROSDEXP_TIMEOUT          // Operation timed out
+  MICROSDEXP_TIMEOUT,         // Operation timed out
+  MICROSDEXP_NO_CARD          // No card inserted
 } MicroSDExpError;
 
 // File handle returned by openFile(). One active file per I2CmicroSD instance.
@@ -98,7 +99,10 @@ class I2CmicroSD {
   // does not expose. Call only when you know the bus is stuck.
   void recoverBus();
   bool readStatus(StatusFrame &out);
-  int waitForOpComplete(uint8_t doneBefore, uint32_t timeoutMs = I2CMICROSD_OP_TIMEOUT_MS);
+  // scale=false uses timeoutMs verbatim (FORMAT's dedicated 300 s budget must
+  // bypass the 120 s cap in scaleTimeout()).
+  int waitForOpComplete(uint8_t doneBefore, uint32_t timeoutMs = I2CMICROSD_OP_TIMEOUT_MS,
+                        bool scale = true);
   bool waitForCommitted(uint32_t target, uint32_t timeoutMs = I2CMICROSD_COMMIT_TIMEOUT_MS);
 
   // ---- Async file core ----
@@ -132,11 +136,18 @@ class I2CmicroSD {
   // page through the directory when you need to know.
   uint8_t listDir(const char *path, DirEntry *out, uint8_t outCap);
   uint8_t version(char *buf, uint8_t buflen);         // version; 0 + INVALID if buffer too small
-  uint8_t firmwareBanner(char *buf, uint8_t buflen);  // full CMD_VERSION answer (banner on >=18.8)
+  uint8_t firmwareBanner(char *buf, uint8_t buflen);  // full CMD_VERSION answer
   uint32_t firmwareClockHz();                         // measured clock from banner (0 when absent)
-  uint16_t temperatureK();                            // whole kelvin; 0xFFFF on error
+  uint16_t temperatureK();                            // whole kelvin, 0xFFFF on error
   uint16_t adcPA5();                                  // raw 12-bit ADC; 0xFFFF on error/n/a
+  // Generic ADC read by logical pin ID: PA5 (5) and PA4 (4) are ADC-capable
+  // ; other IDs report 0xFFFF / INVALID.
+  uint16_t adcPin(uint8_t pin);
   bool cardInfo(CardInfo *out);                       // card/volume snapshot
+  bool cardPresent();                                 // true while a card is inserted
+  // Raw card-detect query used only to classify a failed command; does not
+  // touch _lastError (so it cannot recurse through sendCmd()).
+  bool cardPresentRaw();
   void setClockTime(uint8_t y, uint8_t mo, uint8_t d, uint8_t h, uint8_t mi, uint8_t s);
   void reboot();                                      // reboot the module
   bool format(uint8_t mode = 0);                      // format card (destructive)
@@ -199,9 +210,14 @@ class I2CmicroSD {
  private:
   bool readOpDone(uint8_t &opDone);
 #if !I2CMICROSD_NO_ASYNC
+  // Clear an abandoned op plus the optimistic file state set at submit time.
+  // Called by begin() and reboot() so a stale token cannot wedge the instance.
+  void resetAsyncState();
   bool submitOpenCmd(uint8_t cmd, const char *path, MicroSDExpOp &op, uint8_t kind);
   bool _asyncPending;
 #endif
+  // Mutating housekeeping commands must not disturb an open file or an op.
+  bool housekeepingAllowed();
   uint8_t  _addr;
   uint32_t _sclHz;
   uint16_t _pollMs;

@@ -1,5 +1,5 @@
 // WebSDModuleAsync.ino — ESP32 AsyncWebServer twin of WebSDModule.
-// Same I²C microSD Expansion demo (firmware v18.7.6+, rev 2),
+// Same I²C microSD Expansion demo (protocol revision 2),
 // same GUI/endpoints, but on ESPAsyncWebServer + AsyncTCP instead of the
 // synchronous Arduino WebServer. Two examples, two HTTP stacks — same
 // module library underneath.
@@ -32,8 +32,8 @@
 // I2C CLOCK: 1 MHz Fm+ (microSDexp.begin(0x6E, 1000000)). Both demos run at
 // 1 MHz now; sync measured 19.0 KiB/s up / 14.7 KiB/s down for 1 MB at
 // 1 MHz. Async runs the same 128 B chunks, but the TCP task can accept
-// another connection while one streams — the bench for this twin is to
-// re-run the 1 MB up/down + two-shell abort and compare.
+// another connection while one streams — a stress test for this example is to
+// re-run the upload/download and abort test to compare.
 //
 // CURL SMOKE TESTS (replace <ip> with the DHCP serial line)
 //   curl -s http://<ip>/api/version
@@ -52,8 +52,8 @@
 // Configuration. Change SSID/PASS to your AP.
 // ---------------------------------------------------------------------------
 #define MICROSDEXP_ADDR 0x6E
-#define SSID_TEXT "Cybus Industries Network"
-#define PASS_TEXT "CyB3Rm3n"
+#define SSID_TEXT "YOUR_WIFI_SSID"
+#define PASS_TEXT "YOUR_WIFI_PASSWORD"
 
 // Buffers are compile-time sized so the linker proves no heap growth in
 // *our* code (the Async stack still owns heap internally).
@@ -295,7 +295,7 @@ static void redirect303(AsyncWebServerRequest *req, const char *loc) {
 // (gated on a >4 s gap) resynchronises, so no handle leaks permanently.
 // Unlike the sync demo there is no client.connected() poll or 200 ms
 // socket-timeout guard here.
-// Watchdog (found by two-shell capture 2026-11-07): the previous blocking
+// Watchdog: the previous blocking
 // stream->write loop starved async_tcp (task_wdt -> reboot). Feeding alone
 // was not enough because the loop occupied the TCP task for minutes; the
 // callback pattern above keeps each task slice < ~50 ms.
@@ -373,7 +373,7 @@ static const char kExampleWrite[] =
     "fileWrite(a, (const uint8_t*)\"again\\n\", 6);\n"
     "fileClose(a);</pre>";
 static const char kExampleQuery[] =
-    "<pre>// Queries use the STATUS.result latch (v18.7.3)\n"
+    "<pre>// Queries use the STATUS.result latch (STATUS.result)\n"
     "uint32_t sz = microSDexp.fileSize(\"/LOG.TXT\");\n"
     "bool ex = microSDexp.exists(\"/LOG.TXT\");\n"
     "bool d  = microSDexp.isDirectory(\"/DATA\");</pre>";
@@ -515,7 +515,7 @@ static void handleRoot(AsyncWebServerRequest *req) {
                    "<h3>listDir</h3>%s<h3>write/append</h3>%s<h3>queries</h3>%s<h3>directories</h3>%s"
                    "<h3>curl</h3><pre>curl -F file=@test.txt http://&lt;ip&gt;/upload\ncurl -o test.txt 'http://&lt;ip&gt;/download?file=/test.txt'\n"
                    "curl 'http://&lt;ip&gt;/listSDCard?DIR=/'</pre></div>"
-                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I²C microSD Expansion v18.7.6 · protocol rev 2 · ESPAsyncWebServer demo (twin of WebSDModule)</footer>"
+                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I²C microSD Expansion · protocol rev 2 · ESPAsyncWebServer demo (twin of WebSDModule)</footer>"
                    "<div id=toast class=toast></div><script>"
                    "function showPanel(id,btn){for(const p of ['files','actions','code']){"
                    "document.getElementById('panel-'+p).style.display=(p===id?'block':'none');}"
@@ -969,7 +969,7 @@ void setup() {
   } else {
     Serial.println("\nWiFi failed");
   }
-  // v18.8.21: let one READ drain both 128 B module TX buffers. ESP32 Wire
+  // Let one READ drain both 128 B module TX buffers. ESP32 Wire
   // clamps requestFrom() to its receive buffer, so grow it before begin().
   Wire.setBufferSize(256);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)

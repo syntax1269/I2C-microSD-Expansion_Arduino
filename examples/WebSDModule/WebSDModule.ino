@@ -1,5 +1,5 @@
 // WebSDModule.ino — ESP32 Wi-Fi WebServer + Explorer GUI for the I²C microSD Expansion
-// I²C microSD Expansion module (firmware v18.7.6+, protocol rev 2).
+// I²C microSD Expansion module (protocol revision 2).
 //
 // WHAT THIS SKETCH IS
 // --------------------
@@ -61,13 +61,13 @@
 #include <I2C_microSD_Expansion.h>
 
 // ---------------------------------------------------------------------------
-// Configuration. Change SSID/PASS to your AP. The bench exports these as
-// strings so you can keep them in this file (a real product would move them to
+// Configuration. Change SSID/PASS to your access point. The demo keeps them
+// here as strings; a real product would move them to
 // NVS/EEPROM — out of scope for the demo).
 // ---------------------------------------------------------------------------
 #define MICROSDEXP_ADDR 0x6E
-#define SSID_TEXT "Cybus Industries Network"
-#define PASS_TEXT "CyB3Rm3n"
+#define SSID_TEXT "YOUR_WIFI_SSID"
+#define PASS_TEXT "YOUR_WIFI_PASSWORD"
 
 // Buffers are compile-time sized so the linker proves no heap growth.
 // MAX_PATH matches protocol.h (Filename[260] on the microSDexp).
@@ -268,7 +268,7 @@ static const char *mimeOf(const char *p) {
 // Streams one file to the client: openFile("r") + set content length, then
 // 256 B fileRead + sendContent chunks until size hits zero. The final empty
 // sendContent() tells the HTTP layer the body is done (chunked framing).
-// Abort-safe (two-shell capture 2026-11-07): the loop polls
+// Abort-safe: the loop polls
 // g_server.client().connected() each 256 B so a curl/browser abort (half-
 // downloaded 5.6 MB file) frees the module instead of wedging handleClient().
 static void serveFile(const char *path, bool download) {
@@ -295,7 +295,7 @@ static void serveFile(const char *path, bool download) {
   while (left > 0) {
     // Abort guard: if the TCP client vanished (curl -m, browser close),
     // stop streaming immediately; the module is freed and the server stays
-    // responsive (verified with the second curl shell + Serial monitor).
+    // responsive when a transfer is aborted.
     WiFiClient client = g_server.client();
     if (client && !client.connected()) {
       Serial.println("download: client disconnected, abort stream + free module");
@@ -336,7 +336,7 @@ static const char kExampleWrite[] =
     "fileWrite(a, (const uint8_t*)\"again\\n\", 6);\n"
     "fileClose(a);</pre>";
 static const char kExampleQuery[] =
-    "<pre>// Queries use the STATUS.result latch (v18.7.3)\n"
+    "<pre>// Queries use the STATUS.result latch (STATUS.result)\n"
     "uint32_t sz = microSDexp.fileSize(\"/LOG.TXT\");\n"
     "bool ex = microSDexp.exists(\"/LOG.TXT\");\n"
     "bool d  = microSDexp.isDirectory(\"/DATA\");</pre>";
@@ -478,7 +478,7 @@ static void handleRoot() {
                    "<h3>listDir</h3>%s<h3>write/append</h3>%s<h3>queries</h3>%s<h3>directories</h3>%s"
                    "<h3>curl</h3><pre>curl -F file=@test.txt http://&lt;ip&gt;/upload\ncurl -o test.txt 'http://&lt;ip&gt;/download?file=/test.txt'\n"
                    "curl 'http://&lt;ip&gt;/listSDCard?DIR=/'</pre></div>"
-                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I²C microSD Expansion v18.7.6 · protocol rev 2 · zero-heap host library</footer>"
+                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I²C microSD Expansion · protocol rev 2 · zero-heap host library</footer>"
                    "<div id=toast class=toast></div><script>"
                    "function showPanel(id,btn){for(const p of ['files','actions','code']){"
                    "document.getElementById('panel-'+p).style.display=(p===id?'block':'none');}"
@@ -746,7 +746,7 @@ static void handleUploadPiece() {
     Serial.printf("upload end %lu %s\n", (unsigned long)g_upload_bytes,
                   g_upload_ok ? "OK" : "FAIL");
   } else if (up.status == UPLOAD_FILE_ABORTED) {
-    // Client went away mid-upload (two-shell abort capture): discard the
+    // Client went away mid-upload: discard the
     // partial file, free the microSDexp, and let the next request proceed.
     Serial.println("upload aborted: discarding partial file");
     if (g_upload) {
@@ -920,7 +920,7 @@ void setup() {
   } else {
     Serial.println("\nWiFi failed");
   }
-  // v18.8.21: let one READ drain both 128 B module TX buffers. ESP32 Wire
+  // Let one READ drain both 128 B module TX buffers. ESP32 Wire
   // clamps requestFrom() to its receive buffer, so grow it before begin().
   Wire.setBufferSize(256);
   Wire.begin(); // sketch owns pins: custom boards use Wire.begin(sda,scl)

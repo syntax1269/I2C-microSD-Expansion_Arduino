@@ -1,36 +1,94 @@
-# I²C microSD Expansion — Arduino Host Library
+# I²C microSD Expansion — Arduino Library
 
-**SD-card storage for any Arduino board over just 2 wires (I²C).**
+**Add FAT file storage to any Arduino board with just two wires.**
 
-The I²C microSD Expansion module gives your microcontroller full FAT file
-storage on a micro-SD card — create, append, list, and stream files — without
-running a FAT stack, SPI driver, or level shifter on your host. The module
-owns the card; your sketch speaks plain I²C.
+The [I²C microSD Expansion](https://github.com/syntax1269/I2C-microSD-Expansion) module owns
+the SD card and the FAT filesystem. Your sketch talks to it over plain I²C: open a
+file, write bytes, read them back, list a directory — without an SD library, SPI
+bus, level shifter, or a FAT stack in your sketch. The same module also exposes
+three spare expansion pins and an on-board bit-bang engine that can drive a
+WS2812B strip or play a timed pin script by itself.
 
-The same board also exposes three spare expansion pins (PA5, PB2, PB3) for
-digital output, PWM and one ADC input, plus a module-side bit-bang engine that
-drives a WS2812B strip or plays a timed token script with no host involvement
-at all.
+This is the **Arduino host library**. There are also
+[CircuitPython](https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython)
+and [Qwiic Python](https://github.com/syntax1269/I2C_microSD_Expansion_Qwiic_Py)
+ports with the same API and the same `microSDexp` instance name.
 
-## 1. What it does
+---
 
-| You want… | Without the module | With the module |
+## Why use this module?
+
+| Task | Without the module | With the module |
 |---|---|---|
-| Write a file | SdFat + SPI + 4+ pins + shifter | `open("log.csv", "a") → write() → close()` |
-| Read a file | Same, plus RAM for buffers | `open("data.bin", "r") → read()` |
-| List a directory | FAT directory parsing | `listDir("/")` returns entries |
-| Check card info | Mount volume, read CSD | `cardInfo()` returns capacity + FAT type |
-| Long filenames | LFN support adds code size | Works out of the box (259 char paths) |
-| Drive a WS2812B strip | FastLED/Adafruit + RMT/SPI + extra pins | `showNeoPixels(pin, grb, count)` |
-| Toggle or pulse a spare pin | One more GPIO + a timer | `setPinMode(pin, mode)` / `writePin(pin, v)` |
+| Write a log file | SD library + SPI + 4+ pins + level shifting | `openWrite("log.csv")` → `write()` → `close()` |
+| Read a config file | Same, plus FAT parsing and RAM buffers | `openRead("config.txt")` → `read()` |
+| List a directory | Write your own FAT directory parser | `listDir("/")` returns ready-to-use entries |
+| Check card health | Mount the volume, parse CSD registers | `cardInfo()` returns capacity, FAT type, SPI clock |
+| Long filenames | LFN support costs code size | Works out of the box (paths up to 259 chars) |
+| Drive a WS2812B strip | LED library + RMT/SPI + extra pins | `showNeoPixels(pin, grb, count)` |
+| Pulse a spare pin | Another GPIO and a timer | `setPinMode()` / `writePin()` |
 
-One file is open at a time (by design). `close()` waits until the data is
-actually committed to the card — no surprises on power-off.
+One file is open at a time by design. `close()` and `sync()` return only after the
+bytes are committed to the card, so a sudden power-off cannot leave a half-written
+file.
 
 Not reentrant or interrupt-safe: use one instance from one call site. The single
 file handle and shared staging buffer are not protected against nested calls.
 
-## 2. Quick start
+---
+
+## Requirements
+
+- **Arduino-compatible board** with an I²C (Wire) peripheral — Uno/Nano, Mega,
+  ESP32, ESP8266, RP2040, SAMD, ATtiny (via TinyWireM), and others.
+- **I²C microSD Expansion module** with a FAT16/FAT32-formatted microSD card.
+- Call `version()` at startup to confirm the module answers with protocol
+  revision 2.
+
+---
+
+## Wiring
+
+Four wires connect the host to the module:
+
+| Host | Module |
+|---|---|
+| SDA | SDA |
+| SCL | SCL |
+| GND | GND |
+| 3.3 V **or** 5 V | Power (choose one — never both) |
+
+- **No external level shifter is needed** — the module handles 3.3 V and 5 V
+  bus logic.
+- **Pull-ups:** 3.3 kΩ are fitted on the module. If your host already supplies
+  pull-ups, remove the module's via the underside trace cut. 3.3 kΩ is chosen
+  over 4.7 kΩ so 1 MHz (Fm+) works reliably.
+- **Power: 5 V *or* 3.3 V — pick one.** Never tie both supplies to the module.
+- The expansion pins PA5, PB2, PB3 are 3.3 V logic. A 5 V WS2812B strip needs a
+  level shifter on its DIN.
+
+On boards where Wire does not default to the pins you want, call
+`Wire.begin(sda, scl)` **before** `microSDexp.begin()`. On boards with default
+pins, a plain `Wire.begin()` is enough. The library never reconfigures your pins.
+
+See [docs/wiring.md](docs/wiring.md) for the pinout and board-specific notes.
+
+---
+
+## Install
+
+**Arduino IDE — Library Manager:** Sketch → Include Library → Manage Libraries →
+search for `I2C_microSD_Expansion` → Install.
+
+**Arduino IDE — from source:** copy this folder into your sketchbook's
+`libraries/` directory (keep the folder name) and restart the IDE.
+
+**PlatformIO:** add the library to `lib_deps`, or drop this folder into your
+project's `lib/` directory.
+
+---
+
+## Quick start
 
 ```cpp
 #include <I2C_microSD_Expansion.h>
@@ -40,222 +98,173 @@ I2CmicroSD microSDexp;
 
 void setup() {
   Serial.begin(115200);
-  Wire.begin();        // sketch owns the bus pins
+  Wire.begin();                       // or Wire.begin(sda, scl) on custom boards
+
   if (!microSDexp.begin(0x6E, 400000)) {
     Serial.println(F("microSD expansion not found"));
     return;
   }
 
+  char ver[32];
+  microSDexp.version(ver, sizeof(ver));
+  Serial.print(F("module firmware: "));
+  Serial.println(ver);
+
   // Write a file
-  MicroSDExpFile *w = openFile(&microSDexp, "HELLO.TXT", "w");
-  if (w) {
-    fileWrite(w, (const uint8_t *)"HELLO-WORLD", 11);
-    fileClose(w);
+  if (microSDexp.openWrite("HELLO.TXT")) {
+    microSDexp.write((const uint8_t *)"HELLO-WORLD", 11);
+    microSDexp.close();               // returns once bytes are on the card
   }
 
   // Read it back
-  MicroSDExpFile *r = openFile(&microSDexp, "HELLO.TXT", "r");
-  if (r) {
+  if (microSDexp.openRead("HELLO.TXT")) {
     uint8_t buf[32] = {0};
-    size_t n = fileRead(r, buf, sizeof(buf));
-    Serial.print(F("read "));
-    Serial.println((unsigned)n);
-    Serial.println((const char *)buf);
-    fileClose(r);
+    size_t n = microSDexp.read(buf, sizeof(buf));
+    Serial.printf("read %u bytes: %s\r\n", (unsigned)n, (const char *)buf);
+    microSDexp.close();
   }
 }
 
 void loop() {}
 ```
 
-The module answers at I²C address `0x6E` by default. Use `begin(addr, speed)`
-to set a different address or clock (100 kHz / 400 kHz / 1 MHz).
+The default address is `0x6E` and the default bus speed is 400 kHz. Speeds of
+100 kHz, 400 kHz, and 1 MHz are supported: `microSDexp.begin(0x6E, 1000000)`.
+`microSDexp.address()` returns the address `begin()` actually bound, so you can
+detect a validated fallback from a re-addressed module.
 
-**Module firmware:** the file API needs v18.5.x or newer; the pin and bit-bang
-API (`setPinMode` / `writePin` / `bitbang*` / `showNeoPixels`) needs **v18.5.2**
-or newer, and sending only the buffered frame bytes (so a cleared workspace
-really goes dark) needs **v18.8.0**. Every figure in §8 was measured on
-**v18.8.19** — `version()` reports what the module is running.
+---
 
-## 3. Install
+## Using the library
 
-**Library Manager:** Arduino IDE → Library Manager → search
-`I2C_microSD_Expansion` → Install.
-
-**From this repo:** copy the `I2C_microSD_Expansion_Lib/` folder into
-`Documents/Arduino/libraries/` (keep the folder name), then restart the IDE.
-
-PlatformIO: add the library to `lib_deps` or drop it in `lib/`.
-
-## 4. Wiring
-
-Connect your host to the module with just 4 wires:
-
-| Host | module |
-|---|---|
-| SDA | SDA |
-| SCL | SCL |
-| GND | GND |
-| 3.3 V or 5 V | Power (one only, never both) |
-
-- **No external level shifter** — the module handles 3.3 V / 5 V logic.
-- **Pull-ups:** 3.3k fitted on module (disable via underside trace cut if host supplies its own); 3.3k chosen over 4.7k for FM+ (1 MHz) I2C.
-- **Power: 5 V *or* 3.3 V, pick one** — never tie both to the same bus.
-- **Expansion pins:** PA5 (pin 1, also the ADC input), PB2, PB3 — plain digital
-  out via `writePin()`, or a WS2812B data line via `showNeoPixels()`. They are
-  3.3 V logic; a 5 V strip needs a level shifter on its DIN.
-
-Details and the pinout: `docs/wiring.md`.
-
-## 5. API reference
-
-### `begin(address, clockHz)`
-
-Probe the module on the I²C bus. Returns `true` when the module responds.
+### Writing and reading files
 
 ```cpp
-if (!microSDexp.begin(0x6E, 400000)) { /* handle error */ }
-```
-
-### `address()`
-
-Returns the I²C address `begin()` actually bound — useful for detecting that a
-configured address was replaced by a validated fallback:
-
-```cpp
-if (microSDexp.address() != 0x6E) { /* module is re-addressed */ }
-```
-
-### `setPollInterval(ms)`
-
-Set the STATUS poll pause used while waiting for an operation (default 10 ms).
-
-### `openWrite(path)` / `openRead(path)` / `openAppend(path)`
-
-Open a file for write (create/truncate), read, or append. Returns `true` on
-success. Only one file may be open at a time.
-
-```cpp
+// Truncate/create and write
 microSDexp.openWrite("data.log");
-microSDexp.openRead("config.txt");
-microSDexp.openAppend("log.csv");   // each write() is atomic
-```
+microSDexp.write((const uint8_t *)"a,b,c\n", 6);
+microSDexp.sync();                    // optional: commit without closing
+microSDexp.close();
 
-### `write(buf, len)` / `read(buf, len)`
+// Append (each write() is an atomic append)
+microSDexp.openAppend("log.csv");
+microSDexp.write(row, len);
+microSDexp.close();
 
-Read or write bytes to the open file. Writes are flow-paced automatically.
-Returns the number of bytes transferred.
-
-```cpp
-uint8_t payload[] = {1, 2, 3, 4, 5};
-microSDexp.write(payload, sizeof(payload));
-
+// Read, in chunks
+microSDexp.openRead("data.log");
 uint8_t buf[64];
-size_t got = microSDexp.read(buf, sizeof(buf));
-```
-
-### `sync()` / `close()`
-
-`sync()` waits until all written bytes are committed to the card.
-`close()` closes the file (and syncs if writing).
-
-```cpp
-microSDexp.sync();
+size_t got;
+while ((got = microSDexp.read(buf, sizeof(buf))) > 0) {
+  Serial.write(buf, got);
+}
 microSDexp.close();
 ```
 
-### `exists(path)` / `fileSize(path)` / `isDirectory(path)`
+`write()` flow-paces automatically: if the module's buffers fill, it waits and
+retries instead of dropping bytes. `read()` returns `0` at end of file.
 
-Query the card without opening a file.
+**C-style file API** (useful when you want a file handle):
 
 ```cpp
-if (microSDexp.exists("data.bin")) {
-  uint32_t sz = microSDexp.fileSize("data.bin");
-  if (!microSDexp.isDirectory("data.bin")) { /* it's a file */ }
-}
+MicroSDExpFile *f = openFile(&microSDexp, "TEST.TXT", "w");
+fileWrite(f, buf, len);
+fileClose(f);
 ```
 
-### `mkdir(path)` / `rmdir(path)` / `remove(path)`
-
-Create directories, remove empty directories, or delete files.
+### Directories and queries
 
 ```cpp
 microSDexp.mkdir("logs");
-microSDexp.remove("temp.tmp");
-```
+microSDexp.remove("old.tmp");
+microSDexp.rmdir("empty");
 
-### `listDir(path, entries, maxEntries)`
+if (microSDexp.exists("data.bin")) {
+  uint32_t size = microSDexp.fileSize("data.bin");
+  bool dir = microSDexp.isDirectory("data.bin");
+}
 
-List a directory. Fills an array of `DirEntry` (name, size, isDir).
-`n == maxEntries` means **possibly truncated**, not an exact fit. The
-listing may contain more entries than the array holds; the return value is
-capped at `outCap`. Raise the cap or page through the directory when the
-distinction matters.
-
-
-```cpp
 DirEntry entries[16];
 uint8_t n = microSDexp.listDir("/", entries, 16);
 for (uint8_t i = 0; i < n; i++) {
-  Serial.print(entries[i].isDir ? F("D ") : F("F "));
-  Serial.print(entries[i].name);
-  Serial.print(F(" "));
-  Serial.println(entries[i].size);
+  Serial.printf("%c %s (%u bytes)\r\n",
+                entries[i].isDir ? 'D' : 'F', entries[i].name,
+                (unsigned)entries[i].size);
 }
 ```
 
-### `version()` / `temperatureK()` / `adcPA5()` / `cardInfo()`
+`n == maxEntries` means **possibly truncated**, not an exact fit. The listing
+may contain more entries than the array holds; the return value is capped at
+`outCap`. Raise the cap or page through the directory when the distinction
+matters.
 
-Read module status and card information. Both `temperatureK()` and
-`adcPA5()` return `0xFFFF` on any failure (bus error, short read, or an
-unavailable ADC channel), so check for that before using the value.
+### Card and module information
 
 ```cpp
-char ver[16];
-microSDexp.version(ver, sizeof(ver));   // e.g. "18.8.19"
-
-uint16_t temp = microSDexp.temperatureK();  // 0xFFFF on error
-uint16_t adc  = microSDexp.adcPA5();    // 0xFFFF on error/unavailable
-
 CardInfo info;
-microSDexp.cardInfo(&info);   // mounted, FAT type, sectors, free clusters
+if (microSDexp.cardInfo(&info)) {
+  Serial.printf("mounted=%d fatType=%d sectors=%lu sck=%lu Hz\r\n",
+                info.mounted, info.fatType,
+                (unsigned long)info.sectorCount, (unsigned long)info.sckHz);
+}
+
+char v[32];
+microSDexp.version(v, sizeof(v));        // e.g. "<version>"
+uint16_t t = microSDexp.temperatureK();  // whole kelvin; 0xFFFF on error
+uint16_t a = microSDexp.adcPA5();        // 0xFFFF on error/unavailable
 ```
 
-### `setPinMode(pin, mode)` / `writePin(pin, value)`
+`cardPresent()` returns `true` while a card is inserted — use it as a guard
+before sending data, or to trigger your own logic. The module also rejects card
+commands itself while no card is inserted, so a stray write cannot start a
+doomed operation.
 
-Control one of the module's expansion pins: `MICROSDEXP_PIN_PA5` (pin 1),
-`MICROSDEXP_PIN_PB2` or `MICROSDEXP_PIN_PB3`. Mode `0` is digital output; other mode
-values are forwarded to the module unchanged. The mode takes effect immediately
-in RAM only — the module never writes EEPROM on a mode change. Change modes as
-much as you like and call `savePINMode()` once when the configuration is final.
+`cardInfo().sckHz` is the negotiated card SPI clock; it is the best predictor of
+throughput (see [Performance tips](#performance-tips)).
+
+`temperatureK()` returns the module die temperature as a 2-byte little-endian
+**integer in kelvin**, rounded to whole K (for example `294` ≈ 21 °C). It is not an
+ADC count and has no fractional scaling; subtract 273.15 to get °C.
+Both `temperatureK()` and `adcPA5()` return `0xFFFF` on any failure —
+bus error, short read, or unavailable ADC channel — so check for it.
+
+### Expansion pins
 
 ```cpp
-microSDexp.setPinMode(MICROSDEXP_PIN_PB2, 0);
-microSDexp.writePin(MICROSDEXP_PIN_PB2, 1);
+#include <I2C_microSD_Expansion.h>
+// Pin IDs: PA0 (0), PA1 (1), PA4 (4), PA5 (5), PB2 (2), PB3 (3), PF7 (7 reserved)
+
+microSDexp.setPinMode(MICROSDEXP_PIN_PB2, 0);  // mode 0 = digital output
+microSDexp.writePin(MICROSDEXP_PIN_PB2, 1);    // level 1 = high
+microSDexp.writePin(MICROSDEXP_PIN_PB2, 0);    // level 0 = low
+
+uint16_t adc = microSDexp.adcPA5();            // PA5's 12-bit ADC input
+uint16_t adc4 = microSDexp.adcPin(MICROSDEXP_PIN_PA4);  // PA4 ADC
 ```
 
-### `savePINMode()`
+Pin IDs `MICROSDEXP_PIN_PA0` (0), `PA1` (1) and `PA4` (4) join the original
+`PA5` (5) / `PB2` (2) / `PB3` (3) IDs. ID `7` is reserved. PA0 is
+digital-only; PA1 adds PWM; PA4 adds PWM and ADC.
 
-Persist the currently configured expansion-pin modes and the I²C address to the
-module's EEPROM so they survive a reset or power loss. Sends
-`MICROSDEXP_CMD_SAVEEEPROM` (`0x1A`, STOP only, no payload); each mode already took
-effect in RAM via `setPinMode()`, so this is the one moment the config sticks.
-It is **explicit only** — nothing auto-persists on a mode change, so a redundant
-call (nothing changed since the last save) is a no-op on the module. When the
-pin modes and address are final, call `savePINMode()` once at teardown:
+Pin IDs have named aliases; the mode, level and
+format values below are raw module protocol values and have no named aliases:
+
+| Call | Value | Meaning |
+|---|---|---|
+| `setPinMode(pin, 0)` | `0` | Digital output — the only mode this library uses |
+| `writePin(pin, 0)` | `0` | Drive the output low |
+| `writePin(pin, 1)` | `1` | Drive the output high (any nonzero value means high) |
+| `format(0)` | `0` | **Automatic** — keep the card's existing FAT type |
+| `format(1)` | `1` | Force a FAT rebuild |
+
+Modes apply **immediately in RAM** and the module never writes EEPROM on a mode
+change. When your configuration is final, persist it once:
 
 ```cpp
-microSDexp.setPinMode(MICROSDEXP_PIN_PB2, 0);
-microSDexp.writePin(MICROSDEXP_PIN_PB2, 1);
-...
-microSDexp.savePINMode();   // config is final: write it to EEPROM
+microSDexp.savePINMode();   // writes modes + I²C address to EEPROM
 ```
 
-### `showNeoPixels(pin, grb, pixelCount)`
-
-Drive a WS2812B strip from one expansion pin. Pass raw GRB bytes — three per
-pixel, green first — and the module bit-bangs them out with timing derived from
-its measured clock.
+### WS2812B (NeoPixel) strips
 
 ```cpp
 uint8_t strip[8 * 3] = {0};
@@ -263,60 +272,57 @@ strip[0] = 0;    // G
 strip[1] = 40;   // R
 strip[2] = 0;    // B
 
-microSDexp.setPinMode(MICROSDEXP_PIN_PA5, 0);   // required: digital output
-microSDexp.bitbangClear();                  // drop any longer earlier frame
+microSDexp.setPinMode(MICROSDEXP_PIN_PA5, 0);  // 0 = digital output (required)
+microSDexp.bitbangClear();                     // clear any longer earlier frame
 microSDexp.showNeoPixels(MICROSDEXP_PIN_PA5, strip, 8);
-delay(2 + (8 * 32) / 1000);             // frame is clocked out after the ACK
+delay(3);                                      // keep the bus quiet while it latches
 ```
 
-Three things the library cannot do for you:
+Pass raw **GRB** bytes, three per pixel. The workspace is 256 bytes, so a frame
+is at most 255 bytes = **85 pixels**. Always clear the workspace before a shorter
+frame, and do not send any I²C command until the frame has been clocked out
+(≈30 µs/pixel plus the latch reset). See `examples/NeoPixelBlit/`.
 
-1. the pin must already be a digital output;
-2. `bitbangClear()` before a shorter frame — the module sends every buffered
-   byte, so a stale longer frame would light extra pixels;
-3. no I2C traffic until the frame is on the wire (~30 µs/pixel plus the latch
-   reset), or a following command can split the frame and the tail pixels keep
-   their old colour.
-
-Frame limit: the module's workspace is 256 bytes, so a frame is at most
-255 bytes (85 pixels). See `examples/NeoPixelBlit/`.
-
-### `bitbangSetMode(pin)` / `bitbangBuffer(offset, data, len)` / `bitbangExecute(profile)` / `bitbangClear()`
-
-The engine underneath `showNeoPixels`, for custom profiles and scripts.
-`bitbangBuffer()` splits long payloads into bus-sized workspace writes
-(`I2CMICROSD_BITBANG_MAX`: 12 B on TinyWireM, 26 B on AVR `Wire`, 120 B
-elsewhere). Profiles: `MICROSDEXP_BITBANG_PROFILE_NEOPIXEL` (0x01) and
-`MICROSDEXP_BITBANG_PROFILE_SCRIPT` (0x02). The script profile plays a token
-program on the module itself (SET_HIGH, SET_LOW, DELAY_US, DELAY_MS,
-LOOP_GOTO) with interrupts masked; see `examples/BitBangScript/` and
-`docs/protocol.md`.
+### Timed pin scripts
 
 ```cpp
 static const uint8_t blink[] = {
   0x01, 0x04, 200,   // SET_HIGH, DELAY_MS 200
   0x02, 0x04, 200,   // SET_LOW,  DELAY_MS 200
-  0x05, 0x00, 5,     // LOOP_GOTO target 0, five passes
+  0x05, 0x00, 5,     // LOOP_GOTO offset 0, 5 passes
 };
 microSDexp.bitbangSetMode(MICROSDEXP_PIN_PA5);
 microSDexp.bitbangBuffer(0, blink, sizeof(blink));
 microSDexp.bitbangExecute(MICROSDEXP_BITBANG_PROFILE_SCRIPT);
-delay(2100);         // the module is playing it: keep the bus quiet
+delay(2100);         // module is playing it: keep the bus quiet
 ```
 
-### `setClockTime(y, mo, d, h, mi, s)` / `reboot()` / `format(mode)`
+Scripts run on the module with interrupts masked — see
+[docs/protocol.md](docs/protocol.md) and `examples/BitBangScript/` for the token
+set (`SET_HIGH`, `SET_LOW`, `DELAY_US`, `DELAY_MS`, `LOOP_GOTO`).
 
-Set the module clock, reboot the module, or format the card (destructive).
-
-### `lastError()` / `stickyError()` / `clearError()` / `fileOpen()`
-
-Check the last error code or whether a file is currently open.
+### Housekeeping
 
 ```cpp
-if (microSDexp.lastError() != MICROSDEXP_OK) { /* handle */ }
-if (microSDexp.stickyError() != MICROSDEXP_OK) { /* a real fault occurred */ }
+microSDexp.setClockTime(2026, 11, 18, 12, 0, 0);  // set module clock
+microSDexp.format(0 /* automatic */);               // DESTRUCTIVE: full card format
+microSDexp.reboot();                               // reboot the module
+```
+
+`format()` rebuilds the FAT and can take tens of seconds; it uses its own 300 s
+unscaled budget, not the 15 s operation timeout (and not the 120 s ceiling that
+applies to other waits). Mode `0` is automatic (the module keeps the card's
+current FAT type); mode `1` forces a FAT rebuild.
+
+### Error handling
+
+```cpp
+if (microSDexp.lastError() != MICROSDEXP_OK) {
+  Serial.printf("error %d\r\n", (int)microSDexp.lastError());
+}
+if (microSDexp.fileOpen()) microSDexp.close();
+if (microSDexp.stickyError() != MICROSDEXP_OK) { /* real fault */ }
 microSDexp.clearError();   // start a fresh error window
-if (microSDexp.fileOpen()) { microSDexp.close(); }
 ```
 
 `lastError()` is the result of the *most recent* call and may be overwritten by
@@ -325,285 +331,108 @@ first failure since `clearError()` when you need an error that internal traffic
 cannot hide. `version()` returns `0` with `MICROSDEXP_INVALID` when the caller's
 buffer is too small to reach the dotted version token in the banner.
 
-### `readStatus(status)` / `waitForOpComplete(doneBefore, ms)` / `waitForCommitted(target, ms)`
-
-Low-level transport for advanced use: read the raw 12-byte STATUS frame, or
-wait on the module's `opDone` counter / committed byte total yourself.
-
-### C-style file API
-
-```cpp
-MicroSDExpFile *f = openFile(&microSDexp, "TEST.TXT", "w");
-fileWrite(f, buf, len);
-fileClose(f);
-```
-
-## 6. Build flavors
-
-| Flavor | Define | What you get |
-|---|---|---|
-| **Full** (default) | — | Everything above. 64 B chunks, 260 char paths. |
-| **`I2CSDMODULE_MINIMAL`** | `-DI2CSDMODULE_MINIMAL` | Core I/O + exists/fileSize/isDirectory only. 16 B chunks, 31 char paths. Ideal for 328P (Nano/Uno). |
-| **`Tinyi2cStorage`** | `#define Tinyi2cStorage` | ATtiny85/84: 8.3-only filenames, 16 B chunks, culled surface. Uses TinyWireM. |
-
-The pin and bit-bang API (`setPinMode`, `writePin`, `bitbang*`,
-`showNeoPixels`) is compiled in every flavor. Only the payload per workspace
-write changes with the host's I²C buffer, via `I2CMICROSD_BITBANG_MAX`
-(12 B TinyWireM / 26 B AVR `Wire` / 120 B elsewhere); the library splits a
-long frame or script across as many writes as needed.
-
-## 7. Error codes
 
 | Code | Meaning |
 |---|---|
 | `MICROSDEXP_OK` | No error |
-| `MICROSDEXP_NO_MODULE` | module not responding |
+| `MICROSDEXP_NO_MODULE` | Module not responding |
 | `MICROSDEXP_NO_FILE` | No file open |
-| `MICROSDEXP_OPEN_FAIL` | Open rejected |
-| `MICROSDEXP_CARD_ERR` | Card/filesystem error |
-| `MICROSDEXP_QUEUE_FULL` | module queue full |
+| `MICROSDEXP_OPEN_FAIL` | Open rejected (bad path) |
+| `MICROSDEXP_CARD_ERR` | Card / filesystem error |
+| `MICROSDEXP_QUEUE_FULL` | Module queue full |
 | `MICROSDEXP_INVALID` | Bad argument |
-| `MICROSDEXP_OVERFLOW` | module buffers full |
+| `MICROSDEXP_OVERFLOW` | Module buffers full |
 | `MICROSDEXP_TIMEOUT` | Operation timed out |
 
-## 8. Performance (measured)
+---
 
-Measured with `Scripts/bench_test-v3.py` (JSON `schema_version` 4 (v4 adds `pacing_probe`)) against
-module firmware v18.8.19: ATtiny3224 at 20 MHz (fuse `OSCCFG=0x7E`), ESP32 host
-driving the raw bench protocol (no Wi-Fi stack in the path). Rates are KiB/s
-over the whole operation, with the written data read back and compared byte for
-byte.
+## Performance tips
 
-### What decides the rate: the negotiated card SPI clock
+Typical sustained rates at a 1 MHz I²C bus and a card negotiating 10 MHz SPI are
+around **30 KiB/s write / 30 KiB/s read** with the polled flow path; cards limited
+to 1 MHz SPI sit near 18 KiB/s. The negotiated card clock (`cardInfo().sckHz`)
+matters more than the card's capacity or FAT type.
 
-Ten cards, 2008-2023, 241 MiB - 119 GiB, one 20-test run each
+- Use 1 MHz if your wiring supports it; 400 kHz is a safe default.
+- For faster reads on ESP32, enlarge Wire's buffer and use the 256-byte drain:
 
-(`bench-test-20261116-*`), 256 KB at 1 MHz I2C, KiB/s:
+  ```cpp
+  Wire.setBufferSize(256);      // before Wire.begin()
+  Wire.begin();
+  microSDexp.begin(0x6E, 1000000);
+  microSDexp.setReadChunkBytes(256);
+  ```
 
-| Negotiated card SPI | Cards | Write / read (KB/s) |
+  The default 128-byte chunk is safe on every board; 256 halves the number of
+  STATUS polls during a bulk read.
+- Small transfers are latency-bound; write in larger blocks when you can.
+- The first file written after a module reset is slower while the card re-trains.
 
+---
+
+## Build flavors
+
+| Flavor | How | What you get |
 |---|---|---|
+| Full (default) | — | Complete API; 64 B write chunks, 259-char paths |
+| Minimal | `-DI2CSDMODULE_MINIMAL` | Core I/O + exists/fileSize/isDirectory; 16 B chunks, 31-char paths — fits an Uno/Nano (ATmega328P) |
+| Tiny | `#define Tinyi2cStorage` | ATtiny85/84 via TinyWireM; 8.3 filenames, 16 B chunks |
 
-| **10 MHz** | 8 of 10 - 241 MiB (2008) to 119 GiB (2020), FAT16/SD2 and FAT32/SDHC | **30.4 - 33.2 / 30.4 - 30.7** |
+The pin and bit-bang API is compiled in every flavor; only the bytes per
+workspace write change with the host's I²C buffer
+(`I2CMICROSD_BITBANG_MAX`: 12 B TinyWireM / 26 B AVR Wire / 120 B elsewhere).
 
-| **1 MHz** | 2 of 10 - both FAT16/SD2, 1876 MiB | **17.8 - 17.9 / 18.3** |
+---
 
-| Card | Made | FS / class | Capacity | Card SPI | Write / read |
+## Examples
 
-|---|---|---|---|---|---|
-
-| SU256 | 10/2008 | FAT16 / SD2 | 241 MiB | 10 MHz | 30.9 / 30.7 |
-
-| SU01G | 5/2009 | FAT16 / SD2 | 968 MiB | 10 MHz | 32.9 / 30.7 |
-
-| SD02G | 10/2010 | FAT16 / SD2 | 1876 MiB | **1 MHz** | 17.9 / 18.3 |
-
-| SD02G | 10/2010 | FAT16 / SD2 | 1876 MiB | **1 MHz** | 17.8 / 18.3 |
-
-| SU02G | 1/2011 | FAT16 / SD2 | 1886 MiB | 10 MHz | 33.0 / 30.6 |
-
-| (no product string) | 9/2020 | FAT32 / SDHC | 3810 MiB | 10 MHz | 33.2 / 30.7 |
-
-| SD16G | 4/2022 | FAT32 / SDHC | 7454 MiB | 10 MHz | 33.1 / 30.4 |
-
-| SD16G | 3/2023 | FAT32 / SDHC | 15270 MiB | 10 MHz | 33.2 / 30.7 |
-
-| SR128 | 7/2020 | FAT32 / SDHC | 121942 MiB | 10 MHz | 32.7 / 30.5 |
-
-| SD16G | 3/2021 | FAT32 / SDHC | 29818 MiB | 10 MHz | 33.1 / 30.7 |
-
-- **Capacity and FAT type are not the axis.** A 241 MiB 2008 card and a 119 GiB
-
-  2020 card land within 2 % of each other, and three FAT16/SD2 cards reach
-
-  31-33 KB/s because they negotiated a 10 MHz card clock.
-
-- **This retires the earlier "FAT16/SD2 caps near 18 KB/s" claim.** It came from
-
-  two cards that had negotiated 1 MHz card SPI: the class was the correlate, the
-
-  clock was the cause. Read the negotiated `sck` from `CARD_INFO` first.
-
-- **Card-side failures are the card's, not the firmware's.** FORMAT failed on 4
-
-  of 10 cards (`err=3` card error on two, `err=-1` test-budget timeout on two),
-
-  while every speed, integrity, filesystem and recovery test passed on every
-
-  card that mounted.
-
-### Throughput per card and tier (write / read KB/s)
-
-| Card | 100 kHz | 400 kHz | 1 MHz |
-
-|---|---|---|---|
-
-| SU256 241 MiB | 7.7 / 8.2 | 21.0 / 21.0 | 30.9 / 30.7 |
-
-| SU01G 968 MiB | 7.7 / 8.2 | 21.4 / 21.0 | 32.9 / 30.7 |
-
-| SD02G 1876 MiB | 6.7 / 8.1 | 13.9 / 14.2 | 17.9 / 18.3 |
-
-| SD02G 1876 MiB | 6.8 / 8.1 | 14.0 / 14.2 | 17.8 / 18.3 |
-
-| SU02G 1886 MiB | 7.7 / 8.2 | 21.0 / 21.0 | 33.0 / 30.6 |
-
-| (no product string) 3810 MiB | 7.7 / 8.2 | 21.4 / 21.0 | 33.2 / 30.7 |
-
-| SD16G 7454 MiB | 7.7 / 8.2 | 21.3 / 21.0 | 33.1 / 30.4 |
-
-| SD16G 15270 MiB | 7.7 / 8.2 | 21.2 / 21.0 | 33.2 / 30.7 |
-
-| SR128 121942 MiB | 7.6 / 8.2 | 21.2 / 21.0 | 32.7 / 30.5 |
-
-| SD16G 29818 MiB | 7.7 / 8.2 | 21.4 / 21.0 | 33.1 / 30.7 |
-
-At 10 MHz card SPI the 1 MHz tier is ~55 % faster than 400 kHz, so a fast bus
-
-keeps paying; at 1 MHz card SPI the 400 kHz -> 1 MHz step adds only 29 %, and the
-
-card is the limit rather than the bus.
-
-### Write pacing (the best mode is chosen up front)
-
-`apacetest` A/B-tests the four strategies on the card in the fixture (128 KB,
-
-64 B chunks); from firmware v18.8.19 it also applies its winner, and the bench
-
-runner sends a 128 KB probe before the first throughput test:
-
-| Card | Best mode | Best rate (KB/s) | `fixed50` | `flow` (old path) |
-
-|---|---|---|---|---|
-
-| SU256 241 MiB | `adapt` | 38.39 | 20.83 | 31.25 |
-
-| SU01G 968 MiB | `fixed5` | 42.98 | 38.46 | 33.12 |
-
-| SD02G 1876 MiB | `fixed5` | 18.05 | 7.96 | 17.60 |
-
-| SD02G 1876 MiB | `fixed5` | 18.08 | 7.96 | 18.01 |
-
-| SU02G 1886 MiB | `adapt` | 42.75 | 38.46 | 31.50 |
-
-| (no product string) 3810 MiB | `adapt` | 43.18 | 38.51 | 33.39 |
-
-| SD16G 7454 MiB | `fixed5` | 43.11 | 38.51 | 33.31 |
-
-| SD16G 15270 MiB | `adapt` | 43.18 | 38.51 | 33.38 |
-
-| SR128 121942 MiB | `fixed5` | 42.40 | 38.28 | 32.90 |
-
-| SD16G 29818 MiB | `adapt` | 43.16 | 38.50 | 33.27 |
-
-- `adapt` and `fixed5` are within 0.5 % of each other on every 10 MHz-SPI card;
-  on the two 1 MHz-SPI cards `fixed5` wins and `fixed50` **halves** the rate.
-- The old polled `flow` path the library uses is the slowest mode on 8 of 10
-  cards (77-81 % of best) and only competitive on the slow cards.
-- **Measured on the bench:** with the probe applied, the 15270 MiB SD16G card
-writes a 256 KB file at **43.1 KB/s** instead of 33.2 (+30 %), reads unchanged
-at 30.7, and holds 43.1 / 43.2 / 43.2 / 43.2 KB/s at 512 KB / 1 MB / 2 MB /
-3 MB. The write band in the card table above is a floor, not a ceiling.
-
-### Read drains (v18.8.21, drain both TX buffers per command)
-
-The module has two staggered 128 B TX buffers (128 B behind each other), so a
-256 KB file has **1024 drains** — exactly two 128 B hops each — which is half
-the v18.8.20 count (2048) at 256 B/drain. The read drain is still the slow,
-STATUS-poll-bound part of a bulk read, so draining more per command cuts the
-polling and latency in half.
-
-`read(buf, len)` is the only read entry point: it does an uninterrupted drain
-loop and returns once it has `len` bytes, hits EOF (COMPLETE), or errors. It
-drains up to the configured chunk bytes per command, so it internally loops
-fewer times at 256 than at 128.
-
-To take advantage, call `setReadChunkBytes(256)` after enlarging the receive
-buffer. By default the read chunk is 128 — the safe `Wire` receive-buffer size
-on the Arduino side of the I2C bus (requestFrom clamps to bufferSize, default
-128), which cannot grow; `setReadChunkBytes(256)` after
-`Wire.setBufferSize(256)` enables the full drain at 256 B per command:
-
-  - Read once, ask for up to `sizeof(buf)`; `read()` drains up to 256 of it per
-    command when the chunk is 256 (fewer, longer drains instead of many short
-    ones at 128).
-  - `Wire.setBufferSize(256)` on ESP32 is required for a 256 B
-    `requestFrom` to succeed — otherwise it returns 0 and `read()` retries the
-    drain once at 128 instead of stalling.
-
-Without `setReadChunkBytes(256)` (and `Wire.setBufferSize(256)` on ESP32) the
-download stays at the default 128-byte chunk — still correct, just twice the
-drains and about twice the STATUS polling.
-
-### Per-size grid (SD16G 7454 MiB, 10 MHz card SPI)
-
-| File | 100 kHz write / read | 400 kHz write / read | 1 MHz write / read |
-|---|---|---|---|
-| 256 B | 1.9 / 5.8 | 11.9 / 10.9 | 14.7 / 13.2 |
-| 2 KB | 7.3 / 7.8 | 18.2 / 18.9 | 25.0 / 26.3 |
-| 10 KB | 7.6 / 8.1 | 20.6 / 20.5 | 31.1 / 29.8 |
-| 256 KB | 7.7 / 8.2 | 21.4 / 21.0 | **33.1 / 30.4** |
-
-- **Peak sustained: 33.1 KB/s write, 30.4 KB/s read**, flat from 256 KB to
-  3 MB — no degradation over a 3 MB round trip (193.9 s). A 256 KB file at
-  1 MHz takes 7.7 s to write, 8.4 s to read, 16.2 s for the round trip.
-- **Scaling:** 100 kHz → 1 MHz is ×4.30 on write and ×3.71 on read; 400 kHz →
-  1 MHz still adds ~55 % write and ~45 % read. With a card that can keep up,
-  the fast tiers pay off — unlike a slow card, which flattens the curve (see
-  the card note below).
-- **The bus is still the spare capacity at 1 MHz:** measured I²C bit-rate
-  utilisation is 27.1 % for a 256 KB transfer (43.8 % at 400 kHz, 62.9 % at
-  100 kHz). Draining staged read bytes is ~95 % of a bulk read; pushing write
-  chunks is ~11.5 %.
-- **Write pacing is now selected, not assumed:** the bench probes the four
-  modes on the card up front and applies the winner (`gPaceMode`), then runs the
-  throughput tests in it. On 10 MHz-SPI cards `adapt` and `fixed5` tie within
-  0.5 % (42.4-43.2 KB/s on 128 KB); the polled `flow` path is 23 % behind them
-  and `fixed50` halves the rate on the two 1 MHz-SPI cards. The library's own
-  flow control is unchanged - this is measured headroom, not a library change.
-- **Check the negotiated card SPI clock first.** `CARD_INFO` reports FAT type,
-  card class and the negotiated card SPI clock; of the three, the clock is what
-  moves the rate: eight cards across FAT16/SD2 and FAT32/SDHC reach 31-33 KB/s at
-  10 MHz card SPI, while the two cards that negotiated 1 MHz card SPI sit at
-  17.9/18.3 KB/s. Capacity from 241 MiB to 119 GiB changes nothing.
-- **Small transfers are latency-bound:** a 256 B round trip is 36 ms at 1 MHz,
-  44 ms at 400 kHz, 177 ms at 100 kHz.
-
-Full grid, per-tier times, pacing detail and the JSON field map:
-`docs/metrics.md`.
-
-## 9. Examples
-
-The library includes ready-to-run examples:
-
-| Example | What it demonstrates |
+| Example | Shows |
 |---|---|
-| `BasicReadWrite` | 64 KB round-trip with CRC verification |
-| `FileSizeCheck` | Query file size, sized read |
-| `LongFileName` | Long filenames, nested directories |
-| `AbruptRecovery` | Survive mid-write power loss |
-| `NeoPixelBlit` | WS2812B strip over the bit-bang engine |
+| `QuickStart` | Write a file and read it back — start here |
+| `BasicReadWrite` | 64 KB round trip with CRC32 verification |
+| `FileSizeCheck` | Query size and read exactly that many bytes |
+| `LongFileName` | Long filenames and nested directories |
+| `AbruptRecovery` | Recover cleanly after mid-write power loss |
+| `NeoPixelBlit` | WS2812B strip via the bit-bang engine |
 | `BitBangScript` | Token scripts for timed pin edges |
-| `WebSDModule` | ESP32 Wi-Fi file explorer (sync) |
-| `WebSDModuleAsync` | ESP32 Wi-Fi file explorer (async) |
-| `WebSDModuleEsp8266` | ESP8266 slim web test |
-| `NanoMinimal` | I2CSDMODULE_MINIMAL on Nano/Uno |
+| `WebSDModule` | ESP32 Wi-Fi file explorer (synchronous) |
+| `WebSDModuleAsync` | ESP32 Wi-Fi file explorer (asynchronous) |
+| `WebSDModuleEsp8266` | ESP8266 slim web file browser |
+| `NanoMinimal` | Minimal build on Arduino Nano/Uno |
 | `Tiny85_16B` | ATtiny85 with Tinyi2cStorage |
+| `Diagnostics` | One-page health report on Serial |
+| `AsyncWrite` | Non-blocking submit/poll write |
+| `SensorRingLogger` | 500 Hz sampling with an SRAM ring buffer |
+| `ConfigSaveLoad` | Checked queries and staged settings updates |
+| `DualModuleMirror` | Two modules, one bus, `stickyError()` failover |
+| `ThresholdBitbangAlert` | CSV logging + module-side strobe alert |
 
-Each example folder contains a `.ino` sketch and a `README.md` with run
-instructions.
+Open any example from **File → Examples → I2C_microSD_Expansion** in the IDE.
 
-## 10. Troubleshooting
+---
+
+## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `begin()` returns false | Wrong address, no common GND, mixed 3.3 V/5 V | Check `0x6E` with an I²C scanner; use 3.3 V *or* 5 V, not both |
-| Small file OK, large file truncates | Power brown-out under SD write load | Power from 5 V *or* 3.3 V (one only); never double-power |
-| `lastError() == MICROSDEXP_TIMEOUT` | Bus too slow for the operation | Lower speed to 100/400 kHz, or increase timeout |
-| `MICROSDEXP_OVERFLOW` | Writes faster than the module can commit | Slow down; the library flow-paces automatically |
-| Card not mounted | exFAT card, or card not formatted | Reformat to FAT16/FAT32 on a PC |
-| Strip stays dark | Pin not a digital output, or wrong data pin | `setPinMode(pin, 0)` first; check the strip's DIN is on that pin |
-| Last pixels show an old colour | A command reached the module mid-frame | Wait a frame time after `showNeoPixels()` before the next I²C call |
+| `begin()` returns false | Wrong address, no common GND, or mixed power | Scan for `0x6E`; common GND; power from 3.3 V **or** 5 V |
+| Small file OK, large file truncates | Brown-out under SD write load | One power source only; short, decoupled wiring |
+| `TIMEOUT` | Bus too slow for the operation | Try 100/400 kHz; timeouts scale with the clock |
+| Short reads / NACKs on a Raspberry Pi (Pi 4 or earlier) | Broadcom BSC silicon bug with clock stretching | Add `dtoverlay=i2c-gpio` to `/boot/config.txt`, or use a Pi 5 |
+| `OVERFLOW` | Writing faster than the module commits | Slow down; the library flow-paces automatically |
+| Card not mounted | exFAT or unformatted card | Reformat to FAT16/FAT32 |
+| `MICROSDEXP_NO_CARD` | No card inserted | Insert a card; `cardPresent()` reports the state |
+| Strip stays dark | Pin not an output, or wrong data pin | `setPinMode(pin, 0)` first; check the strip DIN |
+| Last pixels show an old colour | I²C reached the module mid-frame | Wait a frame time after `showNeoPixels()` |
+| Stuck in `ERROR` / `BUSY_SD` after a host bug | Malformed or out-of-order traffic latched the module state — it did not crash | **Last resort:** `reboot()` (a `0x2F` write; the module self-resets). Retrying alone will not clear it |
+
+More detail in the [wiki](wiki/Home.md), especially
+[Status and Polling](wiki/Status-and-Polling.md) and
+[Direct I²C Guide](wiki/Direct-I2C-Guide.md). For the Broadcom host bug and its
+workaround, see
+[Clock stretching and Raspberry Pi hosts](wiki/Protocol-Reference.md#clock-stretching-and-raspberry-pi-hosts).
+
+---
 
 ## Multiple modules / instance independence
 
@@ -638,8 +467,9 @@ level), but your sketch/application **is blocked** for the duration. Plan for
 this with watchdogs, real-time loops, cooperative schedulers and ESP32 tasks.
 
 Timeouts scale up on slow buses (`base × 100000 / I2C_Hz`, floor `base`, 2× below
-50 kHz) and are **capped at 120 s** by the host. The ESP32 gateway's `cardinfo`
-shows the configured bus clock.
+50 kHz) and are **capped at 120 s** by the host. `format()` is the exception: it
+uses an unscaled 300 s budget. The ESP32 gateway's `cardinfo` shows the
+configured bus clock.
 
 | Method | Typical wait | Worst case |
 |---|---|---|
@@ -653,7 +483,7 @@ shows the configured bus clock.
 | `read()` | until bytes arrive | 30 s, up to 120 s cap |
 | `sync()` | until bytes commit | 30 s, up to 120 s cap |
 | `close()` | sync + one op wait | ~45 s typical, up to two capped waits |
-| `format()` | destructive, long | base 300 s but capped to 120 s per wait |
+| `format()` | destructive, long | 300 s (unscaled; not subject to the 120 s cap) |
 | `mkdir/rmdir/remove/exists/isDirectory/fileSize/version/firmwareBanner/cardInfo/listDir` | one op wait | 15 s, up to 120 s cap |
 | `bitbang*()` / `showNeoPixels()` / `savePINMode()` | one I²C transaction | module-side execution is not awaited |
 | `diagnostics()` | a few STATUS reads | no wait loops |
@@ -754,7 +584,7 @@ void loop() {}
 I2C microSD Expansion
 ---------------------
 Module detected:   yes
-Firmware version:  18.8.23
+Firmware version:  <version>
 Protocol version:  2
 SD card detected:  yes
 Filesystem:        FAT32
@@ -767,12 +597,12 @@ Communication:     OK
 
 It is safe to call when `begin()` failed; unreadable fields show as `n/a`.
 
-## 12. Documentation
+## Documentation
 
-Full API documentation is published at https://i2c-microsd-expansion.readthedocs.io/ and can be built locally with Sphinx from docs/.
+Full API documentation is published at https://i2c-microsd-expansion.readthedocs.io/ and can be built locally with `Sphinx <https://www.sphinx-doc.org/>`_ from `docs/`.
 
 ---
 
-## 11. License
+## License
 
-MIT. Not affiliated with the SD Association.
+MIT. See [LICENSE](LICENSE). Not affiliated with the SD Association.

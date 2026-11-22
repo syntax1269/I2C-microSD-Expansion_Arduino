@@ -5,6 +5,16 @@ Every example is a standalone sketch. Open it from ``File > Examples >
 I2C microSD Expansion`` in the Arduino IDE, or copy the folder into your
 sketchbook.
 
+Quick start
+-----------
+
+Write a file and read it back — the shortest working sketch.
+
+.. literalinclude:: ../examples/QuickStart/QuickStart.ino
+    :caption: examples/QuickStart/QuickStart.ino
+    :language: cpp
+    :linenos:
+
 Basic read/write
 ----------------
 
@@ -114,5 +124,46 @@ Non-blocking write
 
 .. literalinclude:: ../examples/AsyncWrite/AsyncWrite.ino
     :caption: examples/AsyncWrite/AsyncWrite.ino
+    :language: cpp
+    :linenos:
+
+Ring-buffer data logger
+-----------------------
+
+500 Hz sampling into a 512-byte SRAM ring, drained with ``writeNow()``.
+
+.. literalinclude:: ../examples/SensorRingLogger/SensorRingLogger.ino
+    :caption: examples/SensorRingLogger/SensorRingLogger.ino
+    :language: cpp
+    :linenos:
+
+Persistent config manager
+-------------------------
+
+Checked queries, a checksummed config file and a staged (temp + remove +
+rewrite) update.
+
+.. literalinclude:: ../examples/ConfigSaveLoad/ConfigSaveLoad.ino
+    :caption: examples/ConfigSaveLoad/ConfigSaveLoad.ino
+    :language: cpp
+    :linenos:
+
+Dual-module mirror / failover
+-----------------------------
+
+Two modules on one bus, with ``stickyError()`` failover.
+
+.. literalinclude:: ../examples/DualModuleMirror/DualModuleMirror.ino
+    :caption: examples/DualModuleMirror/DualModuleMirror.ino
+    :language: cpp
+    :linenos:
+
+Sensor alert with module-side strobe
+------------------------------------
+
+CSV logging plus a timed bit-bang script that the module plays on PB2.
+
+.. literalinclude:: ../examples/ThresholdBitbangAlert/ThresholdBitbangAlert.ino
+    :caption: examples/ThresholdBitbangAlert/ThresholdBitbangAlert.ino
     :language: cpp
     :linenos:

@@ -39,8 +39,7 @@ Requirements
 * An Arduino board with a ``Wire`` I²C bus (AVR, ATtiny85 via TinyWireM,
   ESP32, ESP8266 and RP2040 are supported).
 * An I²C microSD Expansion module with a FAT16/FAT32-formatted microSD card.
-* Module firmware 18.5.x or newer for the file API, 18.5.2 for pins/bit-bang,
-  and 18.8.0 for banner frames and the measured-clock report.
+*   the banner frame and the measured-clock report.
 
 Installation
 ------------

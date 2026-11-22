@@ -37,7 +37,7 @@
 
 #define I2CMICROSD_DEFAULT_ADDRESS 0x6E
 #define I2CMICROSD_CHUNK_BYTES 64        // master push size, normal build (module blocks are 128 B)
-// Default bytes requested per READ drain (firmware v18.8.21 can stage 256).
+// Default bytes requested per READ drain (the module stages up to 256).
 // 128 keeps every host's default Wire receive buffer safe; call
 // setReadChunkBytes(256) after Wire.setBufferSize(256) to use the full 256.
 #define I2CMICROSD_READ_CHUNK_BYTES 128
@@ -46,10 +46,11 @@
 #define I2CMICROSD_FLOW_POLL_MS 2        // rxFree re-check while write-blocked
 #define I2CMICROSD_OP_TIMEOUT_MS 15000   // x (100000/sclHz) at low clocks; >=2x below 50 kHz
 #define I2CMICROSD_COMMIT_TIMEOUT_MS 30000
-// A full FAT rebuild takes tens of seconds on a large card; format() waits on
-// its own budget instead of I2CMICROSD_OP_TIMEOUT_MS.
+// A full FAT rebuild takes tens of seconds on a large card (a 7.4 GB card
+// measures ~52 s). format() waits on this unscaled budget instead of
+// I2CMICROSD_OP_TIMEOUT_MS; it bypasses the 120 s cap in scaleTimeout().
 #define I2CMICROSD_FORMAT_TIMEOUT_MS 300000
-// CMD_VERSION answers with a fixed 112 B banner buffer on firmware >= 18.8.0.
+// CMD_VERSION answers with a fixed 112 B banner buffer.
 #define I2CMICROSD_VERSION_BANNER_BYTES 112
 #define I2CMICROSD_PATH_MAX 260          // normal (LFN) — Tinyi2cStorage overrides below
 

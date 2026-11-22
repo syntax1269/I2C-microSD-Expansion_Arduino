@@ -1,6 +1,6 @@
-// BasicReadWrite.ino — M3 example: 64 KB flow-paced round-trip + CRC32.
+// BasicReadWrite.ino — 64 KB flow-paced round-trip + CRC32.
 // Proves the async engine end-to-end (hash D660AF09).
-// Pattern matches the bench oracle: b[i] = (i*7+3)&0xFF, CRC32 IEEE-754.
+// Pattern matches the reference pattern: b[i] = (i*7+3)&0xFF, CRC32 IEEE-754.
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
@@ -21,7 +21,7 @@ static uint32_t crc32_end(uint32_t c) { return c ^ 0xFFFFFFFFUL; }
 void setup() {
   Serial.begin(115200);
 #if defined(ARDUINO_ARCH_ESP32)
-  // v18.8.21: the module can stage 256 B across both TX buffers. ESP32 Wire
+  // The module can stage 256 B across both TX buffers. ESP32 Wire
   // clamps requestFrom() to its receive buffer, so grow it before begin().
   Wire.setBufferSize(256);
 #endif

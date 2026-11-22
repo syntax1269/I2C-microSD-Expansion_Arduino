@@ -101,6 +101,22 @@ bool I2CmicroSD::fileOpen() const {
 
 // ---- Transport ----------
 
+// Card commands that cannot succeed without an inserted card.
+static bool isCardCommand(uint8_t cmd) {
+  return (cmd >= 0x02 && cmd <= 0x0B) ||
+         (cmd >= 0x21 && cmd <= 0x25) ||
+         cmd == 0x28 || cmd == 0x29 || cmd == 0x30 || cmd == 0x31;
+}
+
+bool I2CmicroSD::cardPresentRaw() {
+  I2C_BUS.beginTransmission(_addr);
+  I2C_BUS.write(MICROSDEXP_CMD_CARD_PRESENT);
+  if (I2C_BUS.endTransmission(false) != 0) return true;  // unknown: don't mislabel
+  uint8_t present = 0;
+  if (receiveBytes(&present, 1) < 1) return true;
+  return present != 0;
+}
+
 uint8_t I2CmicroSD::sendCmd(uint8_t cmd, const uint8_t *data, size_t len, bool stop) {
   _lastActiveMs = millis();
   I2C_BUS.beginTransmission(_addr);
@@ -110,7 +126,14 @@ uint8_t I2CmicroSD::sendCmd(uint8_t cmd, const uint8_t *data, size_t len, bool s
   }
   uint8_t err = I2C_BUS.endTransmission(stop);
   _wireErrLast = err;
-  _lastError = normalizeWire(err);
+  // The module NACKs card commands when no card is inserted. Report that as
+  // the dedicated NO_CARD error rather than a generic card/bus error.
+  if (err != 0 && cmd != MICROSDEXP_CMD_CARD_PRESENT &&
+      isCardCommand(cmd) && !cardPresentRaw()) {
+    _lastError = MICROSDEXP_NO_CARD;
+  } else {
+    _lastError = normalizeWire(err);
+  }
   return err;
 }
 
@@ -202,6 +225,9 @@ void I2CmicroSD::recoverBus() {
 bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
   _addr = address;
   _sclHz = clockHz;
+#if !I2CMICROSD_NO_ASYNC
+  resetAsyncState();  // a re-begin follows a power cycle / reconnect
+#endif
 
   // A re-begin may follow a module power cycle or reconnect: the module's RAM
   // pin modes are unknown again, so invalidate the dedup cache.
@@ -259,7 +285,7 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
 
 bool I2CmicroSD::readStatus(StatusFrame &out) {
   // Repeated-START: endTransmission(false) then requestFrom (never STOP
-  // between command and read — module discards command on STOP, see fw v17).
+  // between command and read — the module discards the command on STOP).
   uint8_t err = sendCmd(MICROSDEXP_CMD_STATUS, nullptr, 0, false);
   if (err != 0) return false;
   size_t n = receiveBytes(_scratch, 12);
@@ -290,9 +316,9 @@ bool I2CmicroSD::readOpDone(uint8_t &opDone) {
   _lastError = MICROSDEXP_NO_MODULE;
   return false;
 }
-int I2CmicroSD::waitForOpComplete(uint8_t doneBefore, uint32_t timeoutMs) {
+int I2CmicroSD::waitForOpComplete(uint8_t doneBefore, uint32_t timeoutMs, bool scale) {
   uint32_t start = millis();
-  uint32_t limit = scaleTimeout(timeoutMs);
+  uint32_t limit = scale ? scaleTimeout(timeoutMs) : timeoutMs;
   while ((millis() - start) < limit) {
     StatusFrame st;
     if (!readStatus(st)) {
@@ -339,7 +365,7 @@ bool I2CmicroSD::barrierCloseFlush() {
   return waitForOpComplete(db, I2CMICROSD_OP_TIMEOUT_MS) == 0;
 }
 
-// Barrier only after a bus gap (aabrupt): if no successful I2C for >4 s the
+// Barrier only after a bus gap (abrupt host loss): if no successful I2C for >4 s the
 // module idle-flushes and advances opDone, so the first wait would be
 // mis-tracked. Normal back-to-back opens skip it (queue stays shallow at 1 MHz).
 void I2CmicroSD::barrierIfGap() {
@@ -451,17 +477,34 @@ int I2CmicroSD::legacyOp(uint8_t cmd, const char *path, uint32_t *resultOut) {
 }
 
 #ifndef I2CSDMODULE_MINIMAL
+bool I2CmicroSD::housekeepingAllowed() {
+  if (_fileOpen) {
+    _lastError = MICROSDEXP_INVALID;  // one handle at a time: close first
+    return false;
+  }
+#if !I2CMICROSD_NO_ASYNC
+  if (_asyncPending) {
+    _lastError = MICROSDEXP_INVALID;
+    return false;
+  }
+#endif
+  return true;
+}
+
 bool I2CmicroSD::mkdir(const char *path) {
+  if (!housekeepingAllowed()) return false;
   if (!validPath(path)) return false;
   return legacyOp(MICROSDEXP_CMD_MAKE_DIR, path, nullptr) == 0;
 }
 
 bool I2CmicroSD::rmdir(const char *path) {
+  if (!housekeepingAllowed()) return false;
   if (!validPath(path)) return false;
   return legacyOp(MICROSDEXP_CMD_REMOVE_DIR, path, nullptr) == 0;
 }
 
 bool I2CmicroSD::remove(const char *path) {
+  if (!housekeepingAllowed()) return false;
   if (!validPath(path)) return false;
   return legacyOp(MICROSDEXP_CMD_REMOVE_FILE, path, nullptr) == 0;
 }
@@ -520,8 +563,8 @@ uint8_t I2CmicroSD::firmwareBanner(char *buf, uint8_t buflen) {
     _lastError = MICROSDEXP_INVALID;
     return 0;
   }
-  // Firmware >= 18.8.0 answers with a 112-byte multi-line banner; older
-  // firmware answers with the bare version string followed by NUL padding.
+  // The module answers with a 112-byte multi-line banner, with the version
+  // token on a later line.
   size_t want = (size_t)buflen - 1;
   if (want > I2CMICROSD_VERSION_BANNER_BYTES) want = I2CMICROSD_VERSION_BANNER_BYTES;
   uint8_t err = sendCmd(MICROSDEXP_CMD_VERSION, nullptr, 0, false);
@@ -540,8 +583,8 @@ uint8_t I2CmicroSD::firmwareBanner(char *buf, uint8_t buflen) {
 uint8_t I2CmicroSD::version(char *buf, uint8_t buflen) {
   uint8_t n = firmwareBanner(buf, buflen);
   if (n == 0) return 0;
-  // Accept both the bare "18.7.6" string and the >=18.8 banner, whose first
-  // line is the measured clock and whose second line carries "v18.8.22".
+  // Accept the banner whose first
+  // line is the measured clock and whose second line carries the version.
   const char *p = buf;
   while (*p) {
     while (*p == ' ' || *p == '\r' || *p == '\n' || *p == '\t') ++p;
@@ -576,7 +619,7 @@ uint32_t I2CmicroSD::firmwareClockHz() {
   if (firmwareBanner(banner, sizeof(banner)) == 0) return 0;
   const char *p = banner;
   while (*p && *p != '\n' && *p != '\r') ++p;
-  // First line: "Clock: 20000000 Hz (fuse OSCCFG=0x7E)".
+  // First line: "Clock: <Hz>".
   char first[32];
   size_t n = (size_t)(p - banner);
   if (n >= sizeof(first)) n = sizeof(first) - 1;
@@ -606,8 +649,16 @@ uint16_t I2CmicroSD::temperatureK() {
   return (uint16_t)_scratch[0] | ((uint16_t)_scratch[1] << 8);
 }
 
-uint16_t I2CmicroSD::adcPA5() {
-  uint8_t err = sendCmd(MICROSDEXP_CMD_ADC_READ_PA5, nullptr, 0, false);
+uint16_t I2CmicroSD::adcPin(uint8_t pin) {
+  uint8_t cmd;
+  switch (pin) {
+    case MICROSDEXP_PIN_PA5: cmd = MICROSDEXP_CMD_ADC_READ_PA5; break;
+    case MICROSDEXP_PIN_PA4: cmd = MICROSDEXP_CMD_ADC_READ_PA4; break;
+    default:
+      _lastError = MICROSDEXP_INVALID;
+      return 0xFFFF;
+  }
+  uint8_t err = sendCmd(cmd, nullptr, 0, false);
   if (err != 0) {
     _lastError = normalizeWire(err);
     return 0xFFFF;
@@ -623,6 +674,25 @@ uint16_t I2CmicroSD::adcPA5() {
   }
   _lastError = MICROSDEXP_OK;
   return (uint16_t)_scratch[0] | ((uint16_t)_scratch[1] << 8);
+}
+
+uint16_t I2CmicroSD::adcPA5() {
+  return adcPin(MICROSDEXP_PIN_PA5);
+}
+
+bool I2CmicroSD::cardPresent() {
+  uint8_t err = sendCmd(MICROSDEXP_CMD_CARD_PRESENT, nullptr, 0, false);
+  if (err != 0) {
+    _lastError = normalizeWire(err);
+    return false;
+  }
+  uint8_t present = 0;
+  if (receiveBytes(&present, 1) < 1) {
+    _lastError = MICROSDEXP_INVALID;
+    return false;
+  }
+  _lastError = present ? MICROSDEXP_OK : MICROSDEXP_NO_CARD;
+  return present != 0;
 }
 
 bool I2CmicroSD::cardInfo(CardInfo *out) {
@@ -661,10 +731,18 @@ void I2CmicroSD::setClockTime(uint8_t y, uint8_t mo, uint8_t d, uint8_t h, uint8
 
 void I2CmicroSD::reboot() {
   uint8_t err = sendCmd(MICROSDEXP_CMD_REBOOT, nullptr, 0, true);
+#if !I2CMICROSD_NO_ASYNC
+  // The module drops every in-flight op on reset; an abandoned async token
+  // must not leave _asyncPending set forever (it would reject all later ops).
+  resetAsyncState();
+#endif
   _lastError = normalizeWire(err);
 }
 
 bool I2CmicroSD::format(uint8_t mode) {
+#if !I2CMICROSD_NO_ASYNC
+  if (_asyncPending) { _lastError = MICROSDEXP_INVALID; return false; }
+#endif
   if (mode > 1) {
     _lastError = MICROSDEXP_INVALID;
     return false;
@@ -674,7 +752,9 @@ bool I2CmicroSD::format(uint8_t mode) {
   if (!readOpDone(doneBefore)) return false;
   _scratch[0] = mode;
   if (sendCmd(MICROSDEXP_CMD_FORMAT, _scratch, 1, true) != 0) return false;
-  int err = waitForOpComplete(doneBefore, I2CMICROSD_FORMAT_TIMEOUT_MS);
+  // Unscaled: a large-card FAT rebuild genuinely needs the full 300 s budget;
+  // scaleTimeout() would clamp this to 120 s (see the scale flag).
+  int err = waitForOpComplete(doneBefore, I2CMICROSD_FORMAT_TIMEOUT_MS, false);
   if (err != 0) {
     _lastError = (err == -1) ? MICROSDEXP_TIMEOUT : MICROSDEXP_CARD_ERR;
     return false;
@@ -683,7 +763,7 @@ bool I2CmicroSD::format(uint8_t mode) {
   return true;
 }
 
-// listDir enumeration (v18.7.6 0x08 TX-stream, v15 wire format).
+// listDir enumeration (0x08 TX-stream).
 // Stream: 'F'/'D' + NUL basename + 4 B size LE; 0xFF terminates. The OP
 // completes at stream start (like READ_FILE); drained via STATUS.txAvail +
 // 0x23 repeated-START. Names capped at 63 chars (DirEntry.name[64]).
@@ -922,6 +1002,9 @@ bool I2CmicroSD::setPinMode(uint8_t pin, uint8_t mode) {
     case MICROSDEXP_PIN_PA5: cmd = MICROSDEXP_CMD_PA5_SET_MODE; break;
     case MICROSDEXP_PIN_PB2: cmd = MICROSDEXP_CMD_PB2_SET_MODE; break;
     case MICROSDEXP_PIN_PB3: cmd = MICROSDEXP_CMD_PB3_SET_MODE; break;
+    case MICROSDEXP_PIN_PA0: cmd = MICROSDEXP_CMD_PA0_SET_MODE; break;
+    case MICROSDEXP_PIN_PA1: cmd = MICROSDEXP_CMD_PA1_SET_MODE; break;
+    case MICROSDEXP_PIN_PA4: cmd = MICROSDEXP_CMD_PA4_SET_MODE; break;
     default:
       _lastError = MICROSDEXP_INVALID;
       return false;
@@ -956,6 +1039,9 @@ bool I2CmicroSD::writePin(uint8_t pin, uint8_t value) {
     case MICROSDEXP_PIN_PA5: cmd = MICROSDEXP_CMD_PA5_CONTROL; break;
     case MICROSDEXP_PIN_PB2: cmd = MICROSDEXP_CMD_PB2_CONTROL; break;
     case MICROSDEXP_PIN_PB3: cmd = MICROSDEXP_CMD_PB3_CONTROL; break;
+    case MICROSDEXP_PIN_PA0: cmd = MICROSDEXP_CMD_PA0_CONTROL; break;
+    case MICROSDEXP_PIN_PA1: cmd = MICROSDEXP_CMD_PA1_CONTROL; break;
+    case MICROSDEXP_PIN_PA4: cmd = MICROSDEXP_CMD_PA4_CONTROL; break;
     default:
       _lastError = MICROSDEXP_INVALID;
       return false;
@@ -965,6 +1051,9 @@ bool I2CmicroSD::writePin(uint8_t pin, uint8_t value) {
 }
 
 bool I2CmicroSD::openAppend(const char *path) {
+#if !I2CMICROSD_NO_ASYNC
+  if (_asyncPending) { _lastError = MICROSDEXP_INVALID; return false; }
+#endif
   if (!validPath(path)) return false;
   // Legacy append 0x04 (MUST-have, all tiers): no module OPEN is issued now;
   // each fileWrite() is a separate atomic APPEND transaction (0x01 + 0x04 +
@@ -999,6 +1088,9 @@ bool I2CmicroSD::appendChunk(const uint8_t *data, size_t len) {
 }
 
 bool I2CmicroSD::openWrite(const char *path) {
+#if !I2CMICROSD_NO_ASYNC
+  if (_asyncPending) { _lastError = MICROSDEXP_INVALID; return false; }
+#endif
   if (!validPath(path)) return false;
   _appendMode = false;
   for (int attempt = 0; attempt < 6; attempt++) {
@@ -1042,6 +1134,9 @@ bool I2CmicroSD::openWrite(const char *path) {
 }
 
 bool I2CmicroSD::openRead(const char *path) {
+#if !I2CMICROSD_NO_ASYNC
+  if (_asyncPending) { _lastError = MICROSDEXP_INVALID; return false; }
+#endif
   if (!validPath(path)) return false;
   _appendMode = false;
   for (int attempt = 0; attempt < 6; attempt++) {
@@ -1114,7 +1209,11 @@ bool I2CmicroSD::pushWriteBlock(const uint8_t *data, size_t len) {
 }
 
 size_t I2CmicroSD::write(const uint8_t *buf, size_t len) {
-  if (!buf || len == 0 || !_fileOpen) {
+  if (len == 0) { _lastError = MICROSDEXP_OK; return 0; }  // safe no-op
+#if !I2CMICROSD_NO_ASYNC
+  if (_asyncPending) { _lastError = MICROSDEXP_INVALID; return 0; }
+#endif
+  if (!buf || !_fileOpen) {
     _lastError = MICROSDEXP_NO_FILE;
     return 0;
   }
@@ -1150,7 +1249,11 @@ size_t I2CmicroSD::write(const uint8_t *buf, size_t len) {
 // Drain loop: STATUS -> txAvail -> repeated-START drain.
 // Ends on requested length, COMPLETE (EOF), or ERROR.
 size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
-  if (!buf || len == 0 || !_fileOpen) {
+  if (len == 0) { _lastError = MICROSDEXP_OK; return 0; }  // safe no-op
+#if !I2CMICROSD_NO_ASYNC
+  if (_asyncPending) { _lastError = MICROSDEXP_INVALID; return 0; }
+#endif
+  if (!buf || !_fileOpen) {
     if (!_fileOpen) _lastError = MICROSDEXP_NO_FILE;
     return 0;
   }
@@ -1184,7 +1287,7 @@ size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
       size_t want = st.txAvail;
       size_t remain = len - got;
       if (want > remain) want = remain;
-      // v18.8.21 protocol: STATUS txAvail reports the total staged in both
+      // STATUS txAvail reports the total staged in both
       // ping-pong buffers (up to 256), not just the oldest (up to 128).
       // Cap each drain at the configured chunk so the host's Wire receive
       // buffer (requestFrom() clamps to bufferSize, default 128) can hold it.
@@ -1206,6 +1309,9 @@ size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
 }
 
 bool I2CmicroSD::sync() {
+#if !I2CMICROSD_NO_ASYNC
+  if (_asyncPending) { _lastError = MICROSDEXP_INVALID; return false; }
+#endif
   if (!_fileOpen) return true;  // nothing open
   if (_appendMode) return true;  // append already committed per chunk
   if (_readStarted) return true;  // reads need no commit wait
@@ -1217,6 +1323,9 @@ bool I2CmicroSD::sync() {
 }
 
 bool I2CmicroSD::close() {
+#if !I2CMICROSD_NO_ASYNC
+  if (_asyncPending) { _lastError = MICROSDEXP_INVALID; return false; }
+#endif
   if (!_fileOpen) return true;  // idempotent
   if (_appendMode) {
     // Each append chunk already opened+closed on the module; nothing to flush.
@@ -1406,6 +1515,17 @@ void I2CmicroSD::diagnostics (Print &out) {
 
 // ---- Non-blocking submit/poll API -----------------------------------------
 #if !I2CMICROSD_NO_ASYNC
+void I2CmicroSD::resetAsyncState() {
+  // A reboot (or re-begin) wipes the module's RAM: any op we optimistically
+  // tracked at submit time is gone and must not survive as a phantom file.
+  _asyncPending = false;
+  _fileOpen = false;
+  _readStarted = false;
+  _appendMode = false;
+  _written = 0;
+  _baseWritten = 0;
+}
+
 bool I2CmicroSD::submitOpenCmd(uint8_t cmd, const char *path,
                                MicroSDExpOp &op, uint8_t kind) {
   if (!validPath(path)) return false;
@@ -1499,21 +1619,30 @@ int I2CmicroSD::pollOp(const MicroSDExpOp &op) {
   if (st.opDone == op.doneBefore) return MICROSDEXP_ASYNC_BUSY;
   if (!_asyncPending) return (int)st.error;  // completion already applied
   _asyncPending = false;
-  switch (op.kind) {
-    case MICROSDEXP_OP_OPEN_WRITE:
-      _baseWritten = st.result;
-      break;
-    case MICROSDEXP_OP_OPEN_READ:
-      _baseWritten = st.result;
-      (void)sendCmd(MICROSDEXP_CMD_READ, nullptr, 0, true);  // start the stream
-      _readStarted = true;
-      break;
-    case MICROSDEXP_OP_CLOSE:
-      _fileOpen = false;
-      _readStarted = false;
-      break;
-    default:
-      break;
+  if (st.error != 0 &&
+      (op.kind == MICROSDEXP_OP_OPEN_WRITE || op.kind == MICROSDEXP_OP_OPEN_READ)) {
+    // submitOpenCmd() set _fileOpen optimistically at submission time. An OPEN
+    // that fails at completion must not leave a phantom file behind, and an
+    // OPEN_READ must not prime a stream on a file the module never opened.
+    _fileOpen = false;
+    _readStarted = false;
+  } else {
+    switch (op.kind) {
+      case MICROSDEXP_OP_OPEN_WRITE:
+        _baseWritten = st.result;
+        break;
+      case MICROSDEXP_OP_OPEN_READ:
+        _baseWritten = st.result;
+        (void)sendCmd(MICROSDEXP_CMD_READ, nullptr, 0, true);  // start the stream
+        _readStarted = true;
+        break;
+      case MICROSDEXP_OP_CLOSE:
+        _fileOpen = false;
+        _readStarted = false;
+        break;
+      default:
+        break;
+    }
   }
   if (st.error == 0) {
     _lastError = MICROSDEXP_OK;

@@ -13,13 +13,13 @@
 #define MICROSDEXP_CMD_FILE_SIZE    0x05  // STOP -> size (4 B LE) in STATUS.result
 #define MICROSDEXP_CMD_FILE_EXISTS  0x06  // STOP -> 1=exists, 0=not found in STATUS.result
 #define MICROSDEXP_CMD_IS_DIRECTORY 0x07  // STOP -> 1=directory, 0=not in STATUS.result
-#define MICROSDEXP_CMD_LIST_DIR     0x08  // STOP -> TX-stream entries: 'F'/'D' + NUL basename + 4 B size LE, 0xFF term (v18.7.6)
+#define MICROSDEXP_CMD_LIST_DIR     0x08  // STOP -> TX-stream entries: 'F'/'D' + NUL basename + 4 B size LE, 0xFF term
 #define MICROSDEXP_CMD_MAKE_DIR     0x09  // STOP -> create directory at Filename
 #define MICROSDEXP_CMD_REMOVE_DIR   0x0A  // STOP -> remove empty directory
 #define MICROSDEXP_CMD_REMOVE_FILE  0x0B  // STOP -> delete file at Filename
 // 0x0C, 0x0D unused
 #define MICROSDEXP_CMD_CLOCK_SET    0x0E  // write: 6 B [Y,M,D,h,m,s]; STOP applies
-#define MICROSDEXP_CMD_VERSION      0x0F  // read: NUL-free version string ("18.7.6")
+#define MICROSDEXP_CMD_VERSION      0x0F  // read: NUL-free version string
 
 // ---- Pin / extension commands ----
 #define MICROSDEXP_CMD_PA5_SET_MODE     0x10  // write: 1 B mode
@@ -52,14 +52,29 @@
 #define MICROSDEXP_CMD_BITBANG_EXECUTE   0x2D  // write: 1 B profile ID
 #define MICROSDEXP_CMD_BITBANG_CLEAR     0x2E  // write: flush workspace to zeros
 #define MICROSDEXP_CMD_REBOOT       0x2F  // write: reboot module (WDT reset from loop)
+#define MICROSDEXP_CMD_CARD_PRESENT 0x39  // read: 1 byte, 1 = card inserted
 
 // Module expansion pin IDs (as used by the bit-bang and pin-control commands).
+#define MICROSDEXP_PIN_PA0  0
+#define MICROSDEXP_PIN_PA1  1
+#define MICROSDEXP_PIN_PA4  4
 #define MICROSDEXP_PIN_PA5  5
 #define MICROSDEXP_PIN_PB2  2
 #define MICROSDEXP_PIN_PB3  3
+#define MICROSDEXP_PIN_PF7  7  // reserved
 // Bit-bang engine profiles.
 #define MICROSDEXP_BITBANG_PROFILE_NEOPIXEL 0x01
 #define MICROSDEXP_BITBANG_PROFILE_SCRIPT   0x02
+
+// Remaining user pins. Same one-byte mode/control
+// payload as the legacy pin commands; PA4 also has an ADC read command.
+#define MICROSDEXP_CMD_PA0_SET_MODE  0x32
+#define MICROSDEXP_CMD_PA0_CONTROL   0x33
+#define MICROSDEXP_CMD_ADC_READ_PA4  0x34
+#define MICROSDEXP_CMD_PA1_SET_MODE  0x35
+#define MICROSDEXP_CMD_PA1_CONTROL   0x36
+#define MICROSDEXP_CMD_PA4_SET_MODE  0x37
+#define MICROSDEXP_CMD_PA4_CONTROL   0x38
 
 // ---- STATUS.state ----
 #define MICROSDEXP_ST_IDLE      0  // no active storage operation

@@ -120,9 +120,12 @@ Card and module information
 .. cpp:function:: uint8_t I2CmicroSD::firmwareBanner(char *buf, uint8_t buflen)
 .. cpp:function:: uint32_t I2CmicroSD::firmwareClockHz()
 
-   Full CMD_VERSION answer and measured module clock. The banner is available
-   on firmware 18.8.0 and newer; ``firmwareClockHz()`` returns ``0`` on older
-   firmware.
+   Full CMD_VERSION answer and measured module clock: ``firmwareBanner()``
+   returns the banner text and ``firmwareClockHz()`` the measured clock.
+
+.. cpp:function:: bool I2CmicroSD::cardPresent()
+
+   ``true`` while a card is inserted; a convenient guard before file I/O.
 
 .. cpp:function:: bool I2CmicroSD::cardInfo(CardInfo *out)
 
