@@ -9,15 +9,15 @@ library: `Wire.begin(0, 2)` (SDA GPIO0 / SCL GPIO2) before `microSDexp.begin()`.
 > trusted LAN only. Dynamic filenames and `DIR` arguments are HTML-, URL-
 > and JSON-escaped before rendering, but the endpoints themselves are open.
 
-## Build / flash (COM5, manual esptool — tool-esptool drops 26 MHz)
+## Build / flash (the serial port, manual esptool — tool-esptool drops 26 MHz)
 
 ```sh
 Copy-Item examples\WebSDModuleEsp8266\WebSDModuleEsp8266.ino src\main.cpp
-pio run -e esp8266_80   && python ~/.platformio/packages/tool-esptoolpy/esptool.py --port COM5 --baud 115200 write_flash 0x00000 .pio\build\esp8266_80\firmware.bin
-pio run -e esp8266_160  && python ~/.platformio/packages/tool-esptoolpy/esptool.py --port COM5 --baud 115200 write_flash 0x00000 .pio\build\esp8266_160\firmware.bin
+pio run -e esp8266_80   && python ~/.platformio/packages/tool-esptoolpy/esptool.py --port the serial port --baud 115200 write_flash 0x00000 .pio\build\esp8266_80\firmware.bin
+pio run -e esp8266_160  && python ~/.platformio/packages/tool-esptoolpy/esptool.py --port the serial port --baud 115200 write_flash 0x00000 .pio\build\esp8266_160\firmware.bin
 ```
 
-Two shells for abort test (S1 Serial COM5, S2 curl `/download?file=/VisualStudioSetup.exe` kill),
+Two shells for an abort test (S1 serial monitor, S2 curl `/download?file=/VisualStudioSetup.exe` kill),
 then 1 MB up/down curls at 10.9.50.188 for speed parity with ESP32.
 
 

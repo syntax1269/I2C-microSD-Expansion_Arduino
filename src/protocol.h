@@ -19,7 +19,16 @@
 #define MICROSDEXP_CMD_REMOVE_FILE  0x0B  // STOP -> delete file at Filename
 // 0x0C, 0x0D unused
 #define MICROSDEXP_CMD_CLOCK_SET    0x0E  // write: 6 B [Y,M,D,h,m,s]; STOP applies
-#define MICROSDEXP_CMD_VERSION      0x0F  // read: NUL-free version string
+// MICROSDEXP_CMD_CLOCK (0x0E) - a software RTC used for FAT file timestamps;
+// it keeps advancing once set. Write: 6 bytes
+//   [year-2000, month, day, hour, minute, second]
+// with STOP applying the new date/time. Read: send the command byte alone and
+// the module answers those SAME 6 bytes in the same order. On boot it defaults
+// to 2026-11-01 00:00:00.
+#define MICROSDEXP_CMD_CLOCK        0x0E
+#define MICROSDEXP_CMD_VERSION      0x0F  // read: 3-line identification banner, NUL-terminated
+                                          //   "v<version>\nI2C microSD Expansion\n"
+                                          //   "Copyright (C) 2026 syntax1269@gmail.com\n"
 
 // ---- Pin / extension commands ----
 #define MICROSDEXP_CMD_PA5_SET_MODE     0x10  // write: 1 B mode
@@ -31,9 +40,21 @@
 #define MICROSDEXP_CMD_I2C_SET_ADDR     0x16  // write: 1 B new address
 #define MICROSDEXP_CMD_TEMP_READ        0x17  // read: temperature
 #define MICROSDEXP_CMD_ADC_READ_PA5     0x18  // read: 12-bit ADC (PA5)
-#define MICROSDEXP_CMD_ADC_READ_PB3     0x19  // read: 0xFF (PB3 has no ADC on 3224)
-#define MICROSDEXP_CMD_PIN_STATE_READ   0x1C  // read: pin-state mask
+#define MICROSDEXP_CMD_ADC_READ_PB3     0x19  // read: 0xFF (PB3 has no ADC on this module)
 #define MICROSDEXP_CMD_SAVEEEPROM       0x1A  // STOP -> persist pin modes + I2C address to EEPROM
+#define MICROSDEXP_CMD_MODULE_CLOCK     0x1B  // read: 4 B LE, measured CPU clock in Hz
+#define MICROSDEXP_CMD_PIN_STATE_READ   0x1C  // read: pin-state mask
+#define MICROSDEXP_CMD_PIN_MODE_READ    0x1E  // read: 6 B [PA5, PB2, PB3, PA0, PA1, PA4];
+                                             //   0..4 = mode, 0xFF = pin absent on board
+#define MICROSDEXP_CMD_VOLUME_NAME      0x1F  // read: 16 B, NUL-terminated FAT volume label (<=11 chars)
+
+// Mode values returned by MICROSDEXP_CMD_PIN_MODE_READ (and accepted by SET_MODE).
+#define MICROSDEXP_PIN_MODE_DIGITAL_OUTPUT 0
+#define MICROSDEXP_PIN_MODE_PWM_OUTPUT     1
+#define MICROSDEXP_PIN_MODE_DIGITAL_INPUT  2
+#define MICROSDEXP_PIN_MODE_INPUT_PULLUP   3
+#define MICROSDEXP_PIN_MODE_ANALOG_INPUT   4
+#define MICROSDEXP_PIN_MODE_INVALID     0xFF  // pin absent on this board / unknown pin
 
 // ---- Async protocol (rev 2) ----
 #define MICROSDEXP_CMD_STATUS       0x20  // read: 12-byte status frame
@@ -42,16 +63,13 @@
 #define MICROSDEXP_CMD_READ         0x23  // write: request block; read: drain TX buffer
 #define MICROSDEXP_CMD_CLOSE_FLUSH  0x24  // write: STOP enqueues CLOSE (flush + close)
 #define MICROSDEXP_CMD_OPEN_READ    0x25  // write: filename bytes; STOP enqueues OPEN (read-only)
-#define MICROSDEXP_CMD_DIAG         0x26  // read: buffer/queue/counter diagnostics (debug builds)
-#define MICROSDEXP_CMD_DIAG2        0x27  // read: RX capture diagnostics (debug builds)
 #define MICROSDEXP_CMD_FORMAT       0x28  // write: 1 B mode (0=auto, 1=force FAT); STOP enqueues format
 #define MICROSDEXP_CMD_CARD_INFO    0x29  // read: 24-byte card/volume snapshot (le always)
-#define MICROSDEXP_CMD_SD_DIAG      0x2A  // read: SD init diagnostics (debug builds)
 #define MICROSDEXP_CMD_BITBANG_SET_MODE  0x2B  // write: 1 B pin ID
 #define MICROSDEXP_CMD_BITBANG_BUFFER    0x2C  // write: [offLSB, offMSB, len, ...data]
 #define MICROSDEXP_CMD_BITBANG_EXECUTE   0x2D  // write: 1 B profile ID
 #define MICROSDEXP_CMD_BITBANG_CLEAR     0x2E  // write: flush workspace to zeros
-#define MICROSDEXP_CMD_REBOOT       0x2F  // write: reboot module (WDT reset from loop)
+#define MICROSDEXP_CMD_REBOOT       0x2F  // write: reboot module
 #define MICROSDEXP_CMD_CARD_PRESENT 0x39  // read: 1 byte, 1 = card inserted
 
 // Module expansion pin IDs (as used by the bit-bang and pin-control commands).
@@ -80,7 +98,7 @@
 #define MICROSDEXP_ST_IDLE      0  // no active storage operation
 #define MICROSDEXP_ST_ACCEPTED  1  // request/payload safely copied into RAM
 #define MICROSDEXP_ST_BUSY_RX   2  // RX buffers/queue occupied, being consumed
-#define MICROSDEXP_ST_BUSY_SD   3  // worker is servicing SD/SPI
+#define MICROSDEXP_ST_BUSY_SD   3  // module is servicing SD/SPI
 #define MICROSDEXP_ST_TX_READY  4  // response bytes staged for the master
 #define MICROSDEXP_ST_COMPLETE  5  // last operation finished successfully
 #define MICROSDEXP_ST_ERROR     6  // last operation failed (see error byte)
@@ -90,7 +108,7 @@
 #define MICROSDEXP_ERR_NONE      0
 #define MICROSDEXP_ERR_NO_FILE   1  // read/write with no file open
 #define MICROSDEXP_ERR_OPEN      2  // OPEN failed (invalid path)
-#define MICROSDEXP_ERR_CARD      3  // SdFat/card failure
+#define MICROSDEXP_ERR_CARD      3  // filesystem/card failure
 #define MICROSDEXP_ERR_QUEUE     4  // request queue full; request rejected
 #define MICROSDEXP_ERR_INVALID   5  // malformed request (e.g. READ with no file)
 #define MICROSDEXP_ERR_OVERFLOW  6  // RX buffers full; bytes were NACKed
@@ -111,7 +129,7 @@ typedef struct {
 // 24-byte CARD_INFO frame (all LE).
 typedef struct {
   uint8_t  mounted;      // 1 = mounted, 0 = not
-  uint8_t  fatType;      // SdFat fatType: 0=unmounted, 12=FAT12, 16=FAT16, 32=FAT32, 64=exFAT
+  uint8_t  fatType;      // filesystem fatType: 0=unmounted, 12=FAT12, 16=FAT16, 32=FAT32, 64=exFAT
   uint8_t  cardType;     // card type (e.g. 1=SDSC, 2=SDHC, ...)
   uint8_t  rsvd;         // reserved (0)
   uint32_t sectorCount;
@@ -122,7 +140,7 @@ typedef struct {
   uint32_t sckHz;        // SPI SCK ceiling in Hz
 } __attribute__((packed)) CardInfoFrame;
 
-// listDir entry (v15-style stream): 'F'/'D' + NUL basename + 4 B size LE, 0xFF terminator.
+// listDir entry stream: 'F'/'D' + NUL basename + 4 B size LE, 0xFF terminator.
 typedef struct {
   uint8_t  isDir;        // 1 = 'D', 0 = 'F'
   uint32_t size;         // 0 for dirs

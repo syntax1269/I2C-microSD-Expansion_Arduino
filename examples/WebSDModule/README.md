@@ -1,7 +1,7 @@
 # WebSDModule (ESP32 functional demo)
 
 ESP32 Wi-Fi WebServer streaming I2C SD-card files (adapted from the legacy
-ESP8266 demo, `Legacy_Code/ESP8266_i2c-sdcard_webserver`, but on the v18.7.6
+ESP8266 demo, `Legacy_Code/ESP8266_i2c-sdcard_webserver`, but on the current firmware
 module + this library — not the legacy sync protocol).
 
 > **Security:** this demo has no authentication and is intended for a
@@ -11,7 +11,7 @@ module + this library — not the legacy sync protocol).
 ## Run
 
 ```cpp
-// Edit SSID/PASS at the top of WebSDModule.ino (demo defaults on the bench
+// Edit SSID/PASS at the top of WebSDModule.ino (demo defaults
 // network), then open Serial @115200 and read the DHCP IP line (e.g.
 //   HTTP server started @ http://192.168.x.x/
 ```
@@ -22,10 +22,10 @@ No external shifter is needed (the module PCB carries NVT2002 5 V/3.3 V handling
 The module ships with **3.3k pull-ups fitted** (sized for Fm+/1 MHz); cut its underside
 trace if your host already supplies pull-ups. Library `microSDexp.begin(MICROSDEXP_ADDR, 1000000)`.
 
-## Bench results (ESP32 @ 400 kHz, DHCP 10.9.50.188)
+## Test results (ESP32 @ 400 kHz, DHCP 10.9.50.188)
 
 - `/api/status` → `{"rev":2,"state":5,"opDone":..,..,"result":4096}`
-- `/api/version` → `{"version":"18.7.6"}`, `/api/info` → `mounted=1, FAT32, SDHC`
+- `/api/version` → `{"version":"v1.0.0"}`, `/api/info` → `mounted=1, FAT32, SDHC`
 - `/api/list?DIR=/` → `{"count":3,...,"name":"ct.txt","size":38}`
 - Upload `ct.txt` (38 B) → `OK 38`; `/api/size` → `size 38, exists 1`;
   `/download?file=/ct.txt` → byte-identical (`diff` clean); `/deleteFile` → 303 → root list sans `ct.txt`.

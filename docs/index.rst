@@ -101,7 +101,7 @@ Blocking behavior
 Most high-level methods are **synchronous**: they poll the module's STATUS
 frame with a short ``delay()`` until the operation completes or a timeout
 expires. The I²C bus stays protocol-responsive, but your sketch/application is
-blocked for the duration — plan for watchdogs, real-time loops, cooperative
+blocked for the duration — plan for timeouts, real-time loops, cooperative
 schedulers and ESP32 tasks.
 
 Timeouts scale up on slow buses and are capped at 120 s by the host.

@@ -20,14 +20,14 @@
 #endif
 
 // ---- Instance state layout ------------------------------------------------
-// 0 (default): each I2CmicroSD owns its active-file handle and I/O scratch
-//   buffer, so several instances (one per module on the bus) stay independent.
-// 1: legacy single shared handle + scratch buffer (smallest RAM). Only safe
+// 0 (default): each I2CmicroSD owns its active-file handle and I/O buffer,
+//   so several instances (one per module on the bus) stay independent.
+// 1: legacy single shared handle + I/O buffer (smallest RAM). Only safe
 //   for a single I2CmicroSD instance; kept for memory-tight AVR builds.
 #ifndef I2CMICROSD_GLOBAL_STATE
 #define I2CMICROSD_GLOBAL_STATE 0
 #endif
-// Transient frame scratch size. 32 B fits the AVR/TinyWireM Wire slot; 128 B
+// Transient frame buffer size. 32 B fits the AVR/TinyWireM Wire slot; 128 B
 // matches the larger host buffers on ESP/RP2040/SAMD.
 #if defined(__AVR__) || defined(Tinyi2cStorage)
 #define I2CMICROSD_SCRATCH_BYTES 32

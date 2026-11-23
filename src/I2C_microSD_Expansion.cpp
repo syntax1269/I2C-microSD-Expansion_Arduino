@@ -17,7 +17,9 @@ uint8_t I2CmicroSD::_scratch[I2CMICROSD_SCRATCH_BYTES];
 MicroSDExpFile I2CmicroSD::_activeFile;
 #endif
 
-// Cheap dotted-token test for the CMD_VERSION answer; avoids string.h.
+// Cheap plausibility check for the CMD_VERSION identification answer; avoids
+// string.h. The banner always contains a '.' and a digit (e.g. "v1.0.0"),
+// which is enough to reject an unrelated device answering the address probe.
 #if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
 static bool hasVersionToken(const char *s) {
   bool dot = false;
@@ -195,7 +197,7 @@ MicroSDExpError I2CmicroSD::normalizeWire(uint8_t wireErr) const {
 }
 
 // Timeout scaling: base x 100000/sclHz, but never below base.
-// Worker time (SPI 5 MHz, FAT mount) does not track I2C clock: at 1 MHz the
+// Module processing time (SPI, FAT mount) does not track the I2C clock: at 1 MHz the
 // host still waits 15 s fixed. Scale *up* only below 100 kHz; below 50 kHz
 // Sm force >=2x base, cap 120 s.
 uint32_t I2CmicroSD::scaleTimeout(uint32_t base) const {
@@ -259,7 +261,8 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
   }
   // Fallback for re-addressed modules only. A bare 12-byte STATUS reply is not
   // enough to adopt an address: require a rev-2 STATUS frame with bounded
-  // state/error, and (in builds with the version API) a dotted version token.
+  // state/error, and (in builds with the version API) a plausible identification
+  // banner.
   for (uint8_t addr = 0x6A; addr <= 0x6F; addr++) {
     if (addr == address) continue;
     uint8_t saved = _addr;
@@ -435,7 +438,7 @@ bool I2CmicroSD::validPath(const char *path) {
   return true;
 }
 
-// Store path via 0x01 (no worker op; consumed by the next op command).
+// Store path via 0x01 (consumed by the next operation command).
 bool I2CmicroSD::submitFilename(const char *path) {
   I2C_BUS.beginTransmission(_addr);
   I2C_BUS.write(MICROSDEXP_CMD_FILENAME);
@@ -563,8 +566,8 @@ uint8_t I2CmicroSD::firmwareBanner(char *buf, uint8_t buflen) {
     _lastError = MICROSDEXP_INVALID;
     return 0;
   }
-  // The module answers with a 112-byte multi-line banner, with the version
-  // token on a later line.
+  // The module answers with a NUL-terminated 3-line identification banner.
+  // There is no clock in it. Truncate to the caller's buffer.
   size_t want = (size_t)buflen - 1;
   if (want > I2CMICROSD_VERSION_BANNER_BYTES) want = I2CMICROSD_VERSION_BANNER_BYTES;
   uint8_t err = sendCmd(MICROSDEXP_CMD_VERSION, nullptr, 0, false);
@@ -581,58 +584,120 @@ uint8_t I2CmicroSD::firmwareBanner(char *buf, uint8_t buflen) {
 }
 
 uint8_t I2CmicroSD::version(char *buf, uint8_t buflen) {
-  uint8_t n = firmwareBanner(buf, buflen);
-  if (n == 0) return 0;
-  // Accept the banner whose first
-  // line is the measured clock and whose second line carries the version.
-  const char *p = buf;
-  while (*p) {
-    while (*p == ' ' || *p == '\r' || *p == '\n' || *p == '\t') ++p;
-    if (!*p) break;
-    const char *start = p;
-    while (*p && *p != ' ' && *p != '\r' && *p != '\n' && *p != '\t') ++p;
-    const char *tok = start;
-    size_t len = (size_t)(p - start);
-    if (len && (*tok == 'v' || *tok == 'V')) { ++tok; --len; }
-    while (len && (tok[len - 1] == ',' || tok[len - 1] == ';' ||
-                   tok[len - 1] == '(' || tok[len - 1] == ')')) --len;
-    bool dotted = len >= 3 && memchr(tok, '.', len) != nullptr &&
-                  tok[0] >= '0' && tok[0] <= '9';
-    for (size_t i = 0; i < len && dotted; ++i) {
-      if (tok[i] != '.' && (tok[i] < '0' || tok[i] > '9')) dotted = false;
-    }
-    if (dotted) {
-      if (tok != buf) memmove(buf, tok, len);
-      buf[len] = '\0';
-      return (uint8_t)len;
-    }
+  if (!buf || buflen < 2) {
+    _lastError = MICROSDEXP_INVALID;
+    return 0;
   }
-  // No dotted token: the buffer was too small to reach the version line
-  // (or the answer was malformed). Return 0 with INVALID rather than a
-  // raw banner fragment such as the first-line clock value.
-  _lastError = MICROSDEXP_INVALID;
-  return 0;
+  // CMD_VERSION is now identification only: a NUL-terminated 3-line banner
+  // with NO clock. Read the whole answer first so a short caller buffer is
+  // reported as INVALID instead of silently returning a truncated fragment.
+  char banner[I2CMICROSD_VERSION_BANNER_BYTES];
+  uint8_t n = firmwareBanner(banner, sizeof(banner));
+  if (n == 0) return 0;                 // firmwareBanner() set the error
+  if ((size_t)n + 1 > (size_t)buflen) {
+    buf[0] = '\0';
+    _lastError = MICROSDEXP_INVALID;
+    return 0;
+  }
+  for (uint8_t i = 0; i <= n; ++i) buf[i] = banner[i];  // include the NUL
+  _lastError = MICROSDEXP_OK;
+  return n;
+}
+
+uint32_t I2CmicroSD::moduleClockHz() {
+  // CMD_MODULE_CLOCK (0x1B): measured CPU clock as 4 raw LE bytes.
+  uint8_t err = sendCmd(MICROSDEXP_CMD_MODULE_CLOCK, nullptr, 0, false);
+  if (err != 0) {
+    _lastError = normalizeWire(err);
+    return 0;
+  }
+  if (receiveBytes(_scratch, 4) < 4) {
+    _lastError = MICROSDEXP_INVALID;
+    return 0;
+  }
+  _lastError = MICROSDEXP_OK;
+  return (uint32_t)_scratch[0] |
+         ((uint32_t)_scratch[1] << 8) |
+         ((uint32_t)_scratch[2] << 16) |
+         ((uint32_t)_scratch[3] << 24);
 }
 
 uint32_t I2CmicroSD::firmwareClockHz() {
-  char banner[I2CMICROSD_VERSION_BANNER_BYTES];
-  if (firmwareBanner(banner, sizeof(banner)) == 0) return 0;
-  const char *p = banner;
-  while (*p && *p != '\n' && *p != '\r') ++p;
-  // First line: "Clock: <Hz>".
-  char first[32];
-  size_t n = (size_t)(p - banner);
-  if (n >= sizeof(first)) n = sizeof(first) - 1;
-  memcpy(first, banner, n);
-  first[n] = '\0';
-  p = first;
-  while (*p && (*p < '0' || *p > '9')) ++p;
-  uint32_t hz = 0;
-  while (*p >= '0' && *p <= '9') {
-    hz = hz * 10UL + (uint32_t)(*p - '0');
-    ++p;
+  // Deprecated: the banner no longer carries a clock. Kept as a working alias
+  // of the dedicated CMD_MODULE_CLOCK query (0x1B).
+  return moduleClockHz();
+}
+
+bool I2CmicroSD::readPinMode(uint8_t pin, uint8_t *mode) {
+  if (!mode) {
+    _lastError = MICROSDEXP_INVALID;
+    return false;
   }
-  return hz;
+  // Map the logical pin ID to its slot in the 6-byte answer.
+  uint8_t index;
+  switch (pin) {
+    case MICROSDEXP_PIN_PA5: index = 0; break;
+    case MICROSDEXP_PIN_PB2: index = 1; break;
+    case MICROSDEXP_PIN_PB3: index = 2; break;
+    case MICROSDEXP_PIN_PA0: index = 3; break;
+    case MICROSDEXP_PIN_PA1: index = 4; break;
+    case MICROSDEXP_PIN_PA4: index = 5; break;
+    default:
+      *mode = MICROSDEXP_PIN_MODE_INVALID;
+      _lastError = MICROSDEXP_INVALID;
+      return false;
+  }
+  uint8_t modes[6];
+  if (!readAllPinModes(modes)) {
+    *mode = MICROSDEXP_PIN_MODE_INVALID;
+    return false;
+  }
+  *mode = modes[index];
+  return true;
+}
+
+bool I2CmicroSD::readAllPinModes(uint8_t modes[6]) {
+  if (!modes) {
+    _lastError = MICROSDEXP_INVALID;
+    return false;
+  }
+  uint8_t err = sendCmd(MICROSDEXP_CMD_PIN_MODE_READ, nullptr, 0, false);
+  if (err != 0) {
+    _lastError = normalizeWire(err);
+  } else if (receiveBytes(modes, 6) < 6) {
+    _lastError = MICROSDEXP_INVALID;
+  } else {
+    _lastError = MICROSDEXP_OK;
+    return true;
+  }
+  // Do not leave partial mode data behind after a failed read.
+  for (uint8_t i = 0; i < 6; ++i) modes[i] = MICROSDEXP_PIN_MODE_INVALID;
+  return false;
+}
+
+bool I2CmicroSD::volumeName(char *buf, uint8_t buflen) {
+  if (!buf || buflen < 1) {
+    _lastError = MICROSDEXP_INVALID;
+    return false;
+  }
+  buf[0] = '\0';
+  uint8_t err = sendCmd(MICROSDEXP_CMD_VOLUME_NAME, nullptr, 0, false);
+  if (err != 0) {
+    _lastError = normalizeWire(err);
+    return false;
+  }
+  uint8_t raw[16];
+  if (receiveBytes(raw, sizeof(raw)) < sizeof(raw)) {
+    _lastError = MICROSDEXP_INVALID;
+    return false;
+  }
+  uint8_t n = 0;
+  while (n < sizeof(raw) && raw[n] != 0) ++n;   // label length (max 11)
+  if ((size_t)n > (size_t)buflen - 1) n = (uint8_t)(buflen - 1);
+  for (uint8_t i = 0; i < n; ++i) buf[i] = (char)raw[i];
+  buf[n] = '\0';
+  _lastError = MICROSDEXP_OK;
+  return true;
 }
 
 uint16_t I2CmicroSD::temperatureK() {
@@ -727,6 +792,51 @@ void I2CmicroSD::setClockTime(uint8_t y, uint8_t mo, uint8_t d, uint8_t h, uint8
   // No read-back; firmware applies STOP (silently ignores wrong length).
   if (err != 0) _lastError = normalizeWire(err);
   else _lastError = MICROSDEXP_OK;
+}
+
+// Date/time: CMD_CLOCK writes the six bytes on
+// STOP and answers those same six bytes when read with a repeated START.
+// Year is stored as a single byte (year-2000), so 2000..2255 is the valid
+// host-side range; anything else is rejected before touching the bus.
+bool I2CmicroSD::setClock(uint16_t year, uint8_t month, uint8_t day,
+                          uint8_t hour, uint8_t minute, uint8_t second) {
+  if (year < 2000U || year > 2255U) {
+    _lastError = MICROSDEXP_INVALID;
+    return false;
+  }
+  _scratch[0] = (uint8_t)(year - 2000U);
+  _scratch[1] = month;
+  _scratch[2] = day;
+  _scratch[3] = hour;
+  _scratch[4] = minute;
+  _scratch[5] = second;
+  // sendCmd() already normalized the bus error into _lastError on failure.
+  if (sendCmd(MICROSDEXP_CMD_CLOCK, _scratch, 6, true) != 0) return false;
+  _lastError = MICROSDEXP_OK;
+  return true;
+}
+
+bool I2CmicroSD::readClock(uint16_t *year, uint8_t *month, uint8_t *day,
+                           uint8_t *hour, uint8_t *minute, uint8_t *second) {
+  uint8_t err = sendCmd(MICROSDEXP_CMD_CLOCK, nullptr, 0, false);
+  if (err != 0) {
+    _lastError = normalizeWire(err);
+    return false;
+  }
+  if (receiveBytes(_scratch, 6) < 6) {
+    _lastError = MICROSDEXP_INVALID;
+    return false;
+  }
+  // Convert the wire's year-2000 byte back to a full year. Output pointers
+  // are optional: a caller may request only the fields it cares about.
+  if (year)   *year   = (uint16_t)2000U + (uint16_t)_scratch[0];
+  if (month)  *month  = _scratch[1];
+  if (day)    *day    = _scratch[2];
+  if (hour)   *hour   = _scratch[3];
+  if (minute) *minute = _scratch[4];
+  if (second) *second = _scratch[5];
+  _lastError = MICROSDEXP_OK;
+  return true;
 }
 
 void I2CmicroSD::reboot() {
@@ -913,6 +1023,34 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
 }
 #endif  // !Tinyi2cStorage && !I2CSDMODULE_MINIMAL
 
+#if defined(I2CSDMODULE_MINIMAL)
+// Minimal builds have no room for these query commands. Keep the names
+// linkable (see the header) and report "unavailable" without using the bus.
+uint32_t I2CmicroSD::moduleClockHz() { return 0; }
+uint32_t I2CmicroSD::firmwareClockHz() { return 0; }
+
+bool I2CmicroSD::readPinMode(uint8_t pin, uint8_t *mode) {
+  (void)pin;
+  if (mode) *mode = MICROSDEXP_PIN_MODE_INVALID;
+  _lastError = MICROSDEXP_INVALID;
+  return false;
+}
+
+bool I2CmicroSD::readAllPinModes(uint8_t modes[6]) {
+  if (modes) {
+    for (uint8_t i = 0; i < 6; ++i) modes[i] = MICROSDEXP_PIN_MODE_INVALID;
+  }
+  _lastError = MICROSDEXP_INVALID;
+  return false;
+}
+
+bool I2CmicroSD::volumeName(char *buf, uint8_t buflen) {
+  if (buf && buflen > 0) buf[0] = '\0';
+  _lastError = MICROSDEXP_INVALID;
+  return false;
+}
+#endif  // I2CSDMODULE_MINIMAL
+
 // ---- Bit-bang / NeoPixel (WS2812B) ----
 //
 // The module drives a WS2812B strip from one of its expansion pins: the
@@ -1057,7 +1195,7 @@ bool I2CmicroSD::openAppend(const char *path) {
   if (!validPath(path)) return false;
   // Legacy append 0x04 (MUST-have, all tiers): no module OPEN is issued now;
   // each fileWrite() is a separate atomic APPEND transaction (0x01 + 0x04 +
-  // payload, worker opens+appends+closes).
+  // payload; the module opens, appends and closes the file).
   size_t i = 0;
   while (path[i] != '\0' && i + 1 < sizeof(_appendPath)) {
     _appendPath[i] = path[i];
@@ -1200,7 +1338,7 @@ bool I2CmicroSD::pushWriteBlock(const uint8_t *data, size_t len) {
     }
     uint8_t err = sendCmd(MICROSDEXP_CMD_WRITE, data, len, true);
     if (err == 0) return true;
-    // rxFree said space but NACKed (split across buffers / worker claimed one):
+    // rxFree indicated space but the transfer was NACKed (split across buffers):
     // count and re-check flow control instead of sleeping blind.
     delay(1);
   }
@@ -1421,13 +1559,51 @@ extern "C" bool fileClose(MicroSDExpFile *f) {
 
 
 // ---- diagnostics -----------------------------------------------------------
-// Format a byte count like the ESP32 gateway's cardinfo: "X MiB / Y GiB".
+// Format a byte count like the module's diagnostics report: "X MiB / Y GiB".
 #if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
 static void diagPrintBytes (Print &out, uint64_t bytes) {
   out.print(bytes / 1048576.0, 1);
   out.print(F(" MiB / "));
   out.print(bytes / 1073741824.0, 2);
   out.print(F(" GiB"));
+}
+
+// Fixed-width decimal, no snprintf/String: used by the date/time row.
+static void diagPrintPad2 (Print &out, uint8_t v) {
+  if (v < 10) out.print('0');
+  out.print((unsigned int)v);
+}
+
+static void diagPrintYear (Print &out, uint16_t y) {
+  if (y < 10) out.print(F("000"));
+  else if (y < 100) out.print(F("00"));
+  else if (y < 1000) out.print('0');
+  out.print((unsigned int)y);
+}
+
+static void diagPrintPinLine (Print &out, uint8_t index, uint8_t mode, bool known) {
+  // Each label is padded to the common 19-column prefix used by every field.
+  switch (index) {
+    case 0: out.print(F("PIN PA5:           ")); break;
+    case 1: out.print(F("PIN PB2:           ")); break;
+    case 2: out.print(F("PIN PB3:           ")); break;
+    case 3: out.print(F("PIN PA0:           ")); break;
+    case 4: out.print(F("PIN PA1:           ")); break;
+    default:out.print(F("PIN PA4:           ")); break;
+  }
+  if (!known) {
+    out.println(F("n/a"));
+    return;
+  }
+  switch (mode) {
+    case MICROSDEXP_PIN_MODE_DIGITAL_OUTPUT: out.println(F("DIGITAL_OUTPUT")); break;
+    case MICROSDEXP_PIN_MODE_PWM_OUTPUT:     out.println(F("PWM_OUTPUT")); break;
+    case MICROSDEXP_PIN_MODE_DIGITAL_INPUT:  out.println(F("DIGITAL_INPUT")); break;
+    case MICROSDEXP_PIN_MODE_INPUT_PULLUP:   out.println(F("INPUT_PULLUP")); break;
+    case MICROSDEXP_PIN_MODE_ANALOG_INPUT:   out.println(F("ANALOG_INPUT")); break;
+    case MICROSDEXP_PIN_MODE_INVALID:        out.println(F("absent")); break;
+    default:                                 out.println(F("unknown")); break;
+  }
 }
 #endif  // !Tinyi2cStorage && !I2CSDMODULE_MINIMAL
 
@@ -1441,6 +1617,28 @@ void I2CmicroSD::diagnostics (Print &out) {
   out.print(F("Module detected:   "));
   out.println(statusOk ? F("yes") : F("no"));
 
+  out.print(F("Current Date/Time: "));
+#if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
+  {
+    uint16_t yr = 0;
+    uint8_t mo = 0, da = 0, hr = 0, mi = 0, se = 0;
+    if (statusOk && readClock(&yr, &mo, &da, &hr, &mi, &se)) {
+      diagPrintYear(out, yr);
+      out.print('-'); diagPrintPad2(out, mo);
+      out.print('-'); diagPrintPad2(out, da);
+      out.print(' '); diagPrintPad2(out, hr);
+      out.print(':'); diagPrintPad2(out, mi);
+      out.print(':'); diagPrintPad2(out, se);
+      out.println();
+    } else {
+      out.println(F("n/a"));
+    }
+  }
+#else
+  // CMD_CLOCK is compiled out of these flavors, like the other query APIs.
+  out.println(F("n/a"));
+#endif
+
   out.print(F("Protocol version:  "));
   if (statusOk) out.println((unsigned int)st.rev);
   else out.println(F("n/a"));
@@ -1449,8 +1647,14 @@ void I2CmicroSD::diagnostics (Print &out) {
   char ver[I2CMICROSD_VERSION_BANNER_BYTES];
   uint8_t vlen = version(ver, sizeof(ver));
   out.print(F("Firmware version:  "));
-  if (vlen > 0) out.println(ver);
-  else out.println(F("unknown"));
+  if (vlen > 0) {
+    // The banner is three NUL-terminated lines and already ends in '\n',
+    // so print it as-is: no extra prefix on the following lines, no blank row.
+    out.print(ver);
+    if (ver[vlen - 1] != '\n' && ver[vlen - 1] != '\r') out.println();
+  } else {
+    out.println(F("unknown"));
+  }
 
   CardInfo ci;
   bool cardOk = statusOk && cardInfo(&ci);
@@ -1470,6 +1674,14 @@ void I2CmicroSD::diagnostics (Print &out) {
     out.println(F("n/a"));
   }
 
+  out.print(F("Volume Name:       "));
+  char label[16];
+  if (cardOk && volumeName(label, sizeof(label)) && label[0] != '\0') {
+    out.println(label);
+  } else {
+    out.println(F("(none)"));
+  }
+
   uint64_t capacityBytes = cardOk ? (uint64_t)ci.sectorCount * 512ULL : 0;
   out.print(F("Capacity:          "));
   if (cardOk) {
@@ -1482,7 +1694,7 @@ void I2CmicroSD::diagnostics (Print &out) {
   out.print(F("Free space:        "));
   if (cardOk && ci.clusterCount > 0 && ci.freeClusters > 0) {
     // CARD_INFO carries no cluster size: derive it from the volume geometry,
-    // snapped to the 512 B sector (same as the Python ports and the gateway).
+    // snapped to the 512 B sector (as on other host ports).
     uint64_t approx = capacityBytes / ci.clusterCount;
     uint64_t clusterBytes = ((approx + 256) / 512) * 512;
     diagPrintBytes(out, (uint64_t)ci.freeClusters * clusterBytes);
@@ -1496,6 +1708,7 @@ void I2CmicroSD::diagnostics (Print &out) {
   out.println(F("Firmware version:  n/a (build flavor)"));
   out.println(F("SD card detected:  n/a (build flavor)"));
   out.println(F("Filesystem:        n/a (build flavor)"));
+  out.println(F("Volume Name:       n/a (build flavor)"));
   out.println(F("Capacity:          n/a (build flavor)"));
   out.println(F("Free space:        n/a (build flavor)"));
 #endif
@@ -1507,6 +1720,31 @@ void I2CmicroSD::diagnostics (Print &out) {
   out.print(F("I2C speed:         "));
   out.print(_sclHz / 1000UL);
   out.println(F(" kHz (configured)"));
+
+#if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
+  uint32_t mhz = moduleClockHz();
+  out.print(F("Module Clock:      "));
+  if (mhz != 0) {
+    out.print(mhz);
+    out.println(F(" Hz"));
+  } else {
+    out.println(F("n/a"));
+  }
+
+  uint8_t modes[6];
+  bool modesOk = readAllPinModes(modes);
+  for (uint8_t i = 0; i < 6; ++i) {
+    diagPrintPinLine(out, i, modesOk ? modes[i] : MICROSDEXP_PIN_MODE_INVALID, modesOk);
+  }
+#else
+  out.println(F("Module Clock:      n/a (build flavor)"));
+  out.println(F("PIN PA5:           n/a (build flavor)"));
+  out.println(F("PIN PB2:           n/a (build flavor)"));
+  out.println(F("PIN PB3:           n/a (build flavor)"));
+  out.println(F("PIN PA0:           n/a (build flavor)"));
+  out.println(F("PIN PA1:           n/a (build flavor)"));
+  out.println(F("PIN PA4:           n/a (build flavor)"));
+#endif
 
   out.print(F("Communication:     "));
   out.println((statusOk && st.error == MICROSDEXP_ERR_NONE) ? F("OK") : F("CHECK"));

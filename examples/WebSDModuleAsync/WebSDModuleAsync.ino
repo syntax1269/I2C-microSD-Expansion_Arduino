@@ -25,7 +25,7 @@
 // request bodies, filenames, URLs, and every send() allocate. This sketch
 // copies every framework String into a fixed char[] immediately and lets
 // the temporary die, so the only heap in our code is the one the HTTP
-// stack owns. If you need a shipping product, keep the sync demo's
+// stack owns. If you need a production product, keep the sync demo's
 // mental model: the module calls are small (one 64 B I2C hop), the HTTP
 // layer is just a thin shell.
 //
@@ -203,7 +203,7 @@ static size_t boundedLen(const char *p) {
   return n;
 }
 
-// Final join of dir + "/" + name, with SdFat semantics: "/" is the root
+// Final join of dir + "/" + name, with filesystem semantics: "/" is the root
 // (not "//"), trailing "/" is tolerated. No statics, no heap.
 static void joinPath(const char *dir, const char *name, char *dst, size_t cap) {
   size_t n = 0;
@@ -295,10 +295,8 @@ static void redirect303(AsyncWebServerRequest *req, const char *loc) {
 // (gated on a >4 s gap) resynchronises, so no handle leaks permanently.
 // Unlike the sync demo there is no client.connected() poll or 200 ms
 // socket-timeout guard here.
-// Watchdog: the previous blocking
-// stream->write loop starved async_tcp (task_wdt -> reboot). Feeding alone
-// was not enough because the loop occupied the TCP task for minutes; the
-// callback pattern above keeps each task slice < ~50 ms.
+// A blocking transfer loop can starve the async TCP task; the callback
+// pattern above keeps each task slice short (< ~50 ms).
 static void serveFile(AsyncWebServerRequest *req, const char *path, bool download) {
   if (!g_microSDexp.exists(path)) {
     req->send(404, "text/html", "Not found");
@@ -330,8 +328,7 @@ static void serveFile(AsyncWebServerRequest *req, const char *path, bool downloa
         // round-trip per 512 B — the 3.56 KiB/s bottleneck.
         // fileRead(>128) still chunks internally on txAvail (two 128 B hops
         // now that the read chunk is 256), so one fill may take ~150 ms
-        // worst-case — still watchdog-safe per slice because each STATUS poll
-        // is <=10 ms and we feed per fill.
+        // worst-case — still safe per slice because each STATUS poll is short.
         size_t want = maxLen;
         size_t remain = (size_t)sz - index;
         if (want > remain) want = remain;
@@ -378,7 +375,7 @@ static const char kExampleQuery[] =
     "bool ex = microSDexp.exists(\"/LOG.TXT\");\n"
     "bool d  = microSDexp.isDirectory(\"/DATA\");</pre>";
 static const char kExampleDir[] =
-    "<pre>// Directories (SdFat semantics: / absolute, case-insensitive)\n"
+    "<pre>// Directories (filesystem semantics: / absolute, case-insensitive)\n"
     "microSDexp.mkdir(\"/DATA\");\n"
     "microSDexp.rmdir(\"/DATA\");  // must be empty</pre>";
 
@@ -694,7 +691,7 @@ static void handleMkdir(AsyncWebServerRequest *req) {
   }
 }
 
-// POST /action/rmdir dir=/NEWDIR — empty dirs only (SdFat rule).
+// POST /action/rmdir dir=/NEWDIR — empty dirs only (filesystem rule).
 static void handleRmdir(AsyncWebServerRequest *req) {
   static char dir[MAX_PATH];
   copyArg(req, "dir", dir, sizeof(dir));
@@ -778,7 +775,7 @@ static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
   }
   if (len > 0) {
     g_upload_last_ms = millis();
-    esp_task_wdt_reset();  // same task_wdt guard as serveFile
+    esp_task_wdt_reset();  // same guard as serveFile
     yield();
     if (g_upload && g_upload_ok) {
       if (fileWrite(g_upload, data, len) != len) {
@@ -946,8 +943,8 @@ static void handleApiList(AsyncWebServerRequest *req) {
 // ---------------------------------------------------------------------------
 // setup()/loop(): Wi-Fi join (the DHCP line on Serial is the IP source for
 // curl), one module probe (version), then routes. Async lives outside
-// loop(): handlers run in the AsyncTCP task; loop() just keeps the watchdog
-// fed so the I2C/status polling task never stars.
+// loop(): handlers run in the AsyncTCP task; loop() stays short so polling
+// never stalls.
 // ---------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);

@@ -72,7 +72,7 @@ typedef enum {
 } MicroSDExpAsync;
 
 // Main host class. One instance per module on the I2C bus. By default every
-// instance owns its file handle and scratch buffer, so multiple modules can be
+// instance owns its file handle and I/O buffer, so multiple modules can be
 // driven independently. Define I2CMICROSD_GLOBAL_STATE=1 for the legacy single
 // shared handle/buffer (smallest RAM, single-instance builds only).
 class I2CmicroSD {
@@ -99,6 +99,10 @@ class I2CmicroSD {
   // does not expose. Call only when you know the bus is stuck.
   void recoverBus();
   bool readStatus(StatusFrame &out);
+  // Raw card-detect query used only to classify a failed command; does not
+  // touch _lastError (so it cannot recurse through sendCmd()). Declared in
+  // every build because sendCmd() calls it even in minimal/Tiny builds.
+  bool cardPresentRaw();
   // scale=false uses timeoutMs verbatim (FORMAT's dedicated 300 s budget must
   // bypass the 120 s cap in scaleTimeout()).
   int waitForOpComplete(uint8_t doneBefore, uint32_t timeoutMs = I2CMICROSD_OP_TIMEOUT_MS,
@@ -135,9 +139,31 @@ class I2CmicroSD {
   // to `outCap` means POSSIBLY TRUNCATED, not an exact fit — raise outCap or
   // page through the directory when you need to know.
   uint8_t listDir(const char *path, DirEntry *out, uint8_t outCap);
-  uint8_t version(char *buf, uint8_t buflen);         // version; 0 + INVALID if buffer too small
-  uint8_t firmwareBanner(char *buf, uint8_t buflen);  // full CMD_VERSION answer
-  uint32_t firmwareClockHz();                         // measured clock from banner (0 when absent)
+  // CMD_VERSION identification banner: a NUL-terminated 3-line
+  // answer with NO clock, e.g.
+  //   "v1.0.0\nI2C microSD Expansion\n"
+  //   "Copyright (C) 2026 syntax1269@gmail.com\n"
+  // version() is kept for source compatibility but now returns the WHOLE
+  // banner (not a dotted token) and its length. Returns 0 with INVALID when
+  // buflen cannot hold the full banner (about 72 bytes + NUL); use a 96-byte
+  // buffer, or firmwareBanner() for a truncating read.
+  uint8_t version(char *buf, uint8_t buflen);
+  uint8_t firmwareBanner(char *buf, uint8_t buflen);  // full CMD_VERSION answer (truncating)
+  // Deprecated: parse the old clock line out of the banner. The clock is no
+  // longer in CMD_VERSION; use moduleClockHz() (CMD_MODULE_CLOCK, 0x1B).
+  // Kept as a working alias of moduleClockHz().
+  uint32_t firmwareClockHz();
+  uint32_t moduleClockHz();                           // measured CPU Hz, 0 on error (0x1B)
+  // Current mode of the six expansion pins (CMD_PIN_MODE_READ, 0x1E).
+  // Response order: PA5, PB2, PB3, PA0, PA1, PA4. Each byte is 0..4 (see
+  // MICROSDEXP_PIN_MODE_*) or 0xFF = pin absent on this board.
+  // readPinMode() maps the logical pin ID (MICROSDEXP_PIN_*) to its slot;
+  // unknown pins return false and *mode = MICROSDEXP_PIN_MODE_INVALID.
+  bool readPinMode(uint8_t pin, uint8_t *mode);
+  bool readAllPinModes(uint8_t modes[6]);
+  // NUL-terminated FAT volume label (CMD_VOLUME_NAME, 0x1F): reads 16 bytes
+  // and copies at most buflen-1 chars into buf. False on I2C error.
+  bool volumeName(char *buf, uint8_t buflen);
   uint16_t temperatureK();                            // whole kelvin, 0xFFFF on error
   uint16_t adcPA5();                                  // raw 12-bit ADC; 0xFFFF on error/n/a
   // Generic ADC read by logical pin ID: PA5 (5) and PA4 (4) are ADC-capable
@@ -145,15 +171,32 @@ class I2CmicroSD {
   uint16_t adcPin(uint8_t pin);
   bool cardInfo(CardInfo *out);                       // card/volume snapshot
   bool cardPresent();                                 // true while a card is inserted
-  // Raw card-detect query used only to classify a failed command; does not
-  // touch _lastError (so it cannot recurse through sendCmd()).
-  bool cardPresentRaw();
+  // A software RTC used for FAT file timestamps; it keeps advancing once set.
+  // Set it at startup (e.g. from a host RTC) for correct FAT timestamps.
+  // setClock() writes 6 bytes [year-2000, month, day, hour, minute, second];
+  // years outside 2000..2255 are rejected with MICROSDEXP_INVALID.
+  // readClock() reads the same 6 bytes and converts year-2000 back to a full
+  // year. Returns false with MICROSDEXP_INVALID on a short frame; NULL output
+  // pointers are simply skipped. Full builds only (compiled out in minimal /
+  // Tinyi2cStorage builds, like setClockTime()).
+  bool setClock(uint16_t year, uint8_t month, uint8_t day,
+                uint8_t hour, uint8_t minute, uint8_t second);
+  bool readClock(uint16_t *year, uint8_t *month, uint8_t *day,
+                 uint8_t *hour, uint8_t *minute, uint8_t *second);
   void setClockTime(uint8_t y, uint8_t mo, uint8_t d, uint8_t h, uint8_t mi, uint8_t s);
   void reboot();                                      // reboot the module
   bool format(uint8_t mode = 0);                      // format card (destructive)
 #elif defined(I2CSDMODULE_MINIMAL)
   bool isDirectory(const char *path);
   bool isDirectory(const char *path, bool *out);
+  // No-op fallbacks so sketches using these names still compile in the
+  // minimal build. They report "unavailable" (false / 0 / empty / INVALID)
+  // without touching the bus; diagnostics() prints "n/a (build flavor)".
+  uint32_t moduleClockHz();                           // 0
+  uint32_t firmwareClockHz();                         // 0 (deprecated alias)
+  bool readPinMode(uint8_t pin, uint8_t *mode);        // false, *mode = 0xFF
+  bool readAllPinModes(uint8_t modes[6]);              // false, all 0xFF
+  bool volumeName(char *buf, uint8_t buflen);          // false, buf[0] = '\0'
 #endif
 
   // ---- NeoPixel (WS2812B) output ----
@@ -239,7 +282,7 @@ class I2CmicroSD {
   ErrorSlot _lastError;
   bool _fileOpen;
 #if I2CMICROSD_GLOBAL_STATE
-  // Legacy: one handle + one scratch buffer for all instances (smallest RAM).
+  // Legacy: one handle + one I/O buffer for all instances (smallest RAM).
   static uint8_t _scratch[I2CMICROSD_SCRATCH_BYTES];
   static MicroSDExpFile _activeFile;
 #else

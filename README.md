@@ -20,10 +20,10 @@ ports with the same API and the same `microSDexp` instance name.
 
 | Task | Without the module | With the module |
 |---|---|---|
-| Write a log file | SD library + SPI + 4+ pins + level shifting | `openWrite("log.csv")` → `write()` → `close()` |
+| Write a data files | SD library + SPI + 4+ pins + level shifting | `openWrite("log.csv")` → `write()` → `close()` |
 | Read a config file | Same, plus FAT parsing and RAM buffers | `openRead("config.txt")` → `read()` |
 | List a directory | Write your own FAT directory parser | `listDir("/")` returns ready-to-use entries |
-| Check card health | Mount the volume, parse CSD registers | `cardInfo()` returns capacity, FAT type, SPI clock |
+| Check card health | Inspect the volume and card | `cardInfo()` returns capacity, FAT type, SPI clock |
 | Long filenames | LFN support costs code size | Works out of the box (paths up to 259 chars) |
 | Drive a WS2812B strip | LED library + RMT/SPI + extra pins | `showNeoPixels(pin, grb, count)` |
 | Pulse a spare pin | Another GPIO and a timer | `setPinMode()` / `writePin()` |
@@ -297,7 +297,7 @@ microSDexp.bitbangExecute(MICROSDEXP_BITBANG_PROFILE_SCRIPT);
 delay(2100);         // module is playing it: keep the bus quiet
 ```
 
-Scripts run on the module with interrupts masked — see
+Scripts run on the module — see
 [docs/protocol.md](docs/protocol.md) and `examples/BitBangScript/` for the token
 set (`SET_HIGH`, `SET_LOW`, `DELAY_US`, `DELAY_MS`, `LOOP_GOTO`).
 
@@ -436,7 +436,7 @@ workaround, see
 
 ## Multiple modules / instance independence
 
-Each `I2CmicroSD` object owns its active file handle and I/O scratch buffer, so
+Each `I2CmicroSD` object owns its active file handle and I/O I/O buffer, so
 you can drive more than one module on the same bus without cross-talk:
 
 ```cpp
@@ -455,7 +455,7 @@ and `fileWrite()`/`fileRead()`/`fileClose()` helpers are unchanged.
 For memory-constrained single-instance AVR builds, define
 `I2CMICROSD_GLOBAL_STATE=1` before including the library (or pass
 `-DI2CMICROSD_GLOBAL_STATE=1`). That restores the legacy single shared handle
-and scratch buffer. Only use it when your sketch has exactly one
+and I/O buffer. Only use it when your sketch has exactly one
 `I2CmicroSD` instance.
 
 ## Blocking behavior (important)
@@ -464,11 +464,11 @@ Most high-level methods are **synchronous**: they poll the module's STATUS
 frame in a `delay()` loop until the operation completes or a timeout expires.
 They do not sleep the whole time (the I²C bus stays responsive at the protocol
 level), but your sketch/application **is blocked** for the duration. Plan for
-this with watchdogs, real-time loops, cooperative schedulers and ESP32 tasks.
+this with timeouts, real-time loops, cooperative schedulers and ESP32 tasks.
 
 Timeouts scale up on slow buses (`base × 100000 / I2C_Hz`, floor `base`, 2× below
 50 kHz) and are **capped at 120 s** by the host. `format()` is the exception: it
-uses an unscaled 300 s budget. The ESP32 gateway's `cardinfo` shows the
+uses an unscaled 300 s budget. The module's diagnostics report shows the
 configured bus clock.
 
 | Method | Typical wait | Worst case |
@@ -488,12 +488,12 @@ configured bus clock.
 | `bitbang*()` / `showNeoPixels()` / `savePINMode()` | one I²C transaction | module-side execution is not awaited |
 | `diagnostics()` | a few STATUS reads | no wait loops |
 
-Feed any hardware watchdog around `format()` and the open/write/sync/close
+If your host resets on long calls, reset it around `format()` and the open/write/sync/close
 group. If you cannot afford to block, use the Arduino non-blocking API below.
 
 ## Non-blocking API (Arduino)
 
-For applications that cannot block — watchdog-fed loops, RTOS tasks, sensor
+For applications that cannot block — timeout-driven loops, RTOS tasks, sensor
 sampling — the library offers submit/poll primitives. They never sleep: each
 `begin*()` submits one command, and `pollOp()` performs a single STATUS read.
 Only one async operation may be pending at a time.

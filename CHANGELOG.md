@@ -81,7 +81,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **The active file handle and I/O scratch buffer are now per-instance.**
+- **The active file handle and I/O I/O buffer are now per-instance.**
   Previously `gActiveFile` and `g_shared` were file-scope globals, so two
   `I2CmicroSD` objects (one per module on the bus) shared them: opening a file
   on instance B overwrote the handle returned for instance A. Each instance now
@@ -89,8 +89,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   independent. `openFile()` returns the handle owned by the instance passed to
   it (`activeFile()` exposes it directly).
 - **`I2CMICROSD_GLOBAL_STATE=1`** restores the old single shared handle and
-  scratch buffer for the smallest RAM footprint on single-instance AVR builds.
-  Default is `0` (per-instance). Scratch size is selected by core
+  I/O buffer for the smallest RAM footprint on single-instance AVR builds.
+  Default is `0` (per-instance). buffer size is selected by core
   (`I2CMICROSD_SCRATCH_BYTES`: 32 B AVR/Tiny, 128 B elsewhere).
 
 ### Added
@@ -165,7 +165,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Fixed the garbled Library Manager `paragraph` in `library.properties`.
 - Refreshed stale numeric comments (NeoPixel frame size, WebSDModule clock,
-  `CIRUIT` typo) and corrected the `fatType` comment to the SdFat values
+  `CIRUIT` typo) and corrected the `fatType` comment to the filesystem type values
   12 / 16 / 32 / 64.
 - Replaced the false RAII-guard comment in the async web example with the
   idle-flush self-healing behaviour that actually happens.
@@ -301,7 +301,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with the same mode was then silently skipped and the pin could stay
   misconfigured indefinitely. The cache is now updated only after a confirmed
   ACK, and `begin()` clears all eight entries so a re-begin after a module power
-  cycle re-applies modes from scratch.
+  cycle re-applies modes from the beginning.
 - **Global `File` typedef collided with `SD.h` / `FS.h`.** `openFile()` now
   returns `MicroSDExpFile *` and the C-style helpers (`fileWrite`, `fileRead`,
   `fileSync`, `fileClose`) take `MicroSDExpFile *` directly; no global `File`

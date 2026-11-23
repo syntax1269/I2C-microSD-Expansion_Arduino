@@ -1,4 +1,4 @@
-// NanoSweep.ino — Arduino Nano (ATmega328P, COM6) sustained-write sweep.
+// NanoSweep.ino — Arduino Nano (ATmega328P, the serial port) sustained-write sweep.
 // Host-library streaming only (no whole-file RAM): pattern b[i]=(i*7+3)&0xFF,
 // written once, read back and verified chunk-by-chunk against the same
 // pattern. Writes/reads are single-pass streams; a 512 B fill never proves

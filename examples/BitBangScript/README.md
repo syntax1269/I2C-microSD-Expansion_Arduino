@@ -35,11 +35,9 @@ earlier script would otherwise be executed.
 
 ## Timing notes
 
-- `DELAY_US` is counted in CPU cycles derived from the clock measured at
-  power-up, so it holds on both the 10 MHz ATtiny3224 and the 24 MHz AVR64DD20.
-- The module masks its millis tick while a script plays and its watchdog is 8 s.
-  Keep a script well under that, and start no I2C traffic until it finishes
-  (the delay after each play in the sketch).
+- `DELAY_US` is accurate across supported module variants.
+- Keep scripts short, and start no I2C traffic until playback finishes (the
+  delay after each play in the sketch).
 - One script plays per `bitbangExecute`; use `LOOP_GOTO` for repeats.
 - The script has to fit the 256-byte workspace, and the library splits the
   upload into bus-sized workspace writes for you.

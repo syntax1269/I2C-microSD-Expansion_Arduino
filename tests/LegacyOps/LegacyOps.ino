@@ -2,7 +2,7 @@
 // Re-implemented against the library; FILE_SIZE before READ with exact verify.
 // Run @ 100 kHz (begin(0x6E,100000)); the M2 gate is proven here. 1 MHz is
 // proven for the M1 data path (RoundTrip64K D660AF09); legacy small-op bursts
-// at 1 MHz show a first-open-after-mkdir worker-queue flake (see CHANGELOG).
+// at 1 MHz show a first-open-after-mkdir request-queue flake (see CHANGELOG).
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 
@@ -147,7 +147,7 @@ void setup() {
   Serial.println(gFails == 0 ? F("=== LEGACY library test PASSED ===")
                               : F("=== LEGACY library test FAILED ==="));
 
-  // ---- alistdir battery (v18.7.6 0x08 stream via library) ----
+  // ---- alistdir battery (0x08 stream via library) ----
   Serial.println(F("=== LISTDIR battery (library listDir) ==="));
   // Populated LFN dir: 3 files with LFN names
   char ldir[44];

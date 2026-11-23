@@ -195,7 +195,7 @@ static size_t boundedLen(const char *p) {
   return n;
 }
 
-// Final join of dir + "/" + name, with SdFat semantics: "/" is the root
+// Final join of dir + "/" + name, with filesystem semantics: "/" is the root
 // (not "//"), trailing "/" is tolerated. No statics, no heap.
 static void joinPath(const char *dir, const char *name, char *dst, size_t cap) {
   size_t n = 0;
@@ -341,7 +341,7 @@ static const char kExampleQuery[] =
     "bool ex = microSDexp.exists(\"/LOG.TXT\");\n"
     "bool d  = microSDexp.isDirectory(\"/DATA\");</pre>";
 static const char kExampleDir[] =
-    "<pre>// Directories (SdFat semantics: / absolute, case-insensitive)\n"
+    "<pre>// Directories (filesystem semantics: / absolute, case-insensitive)\n"
     "microSDexp.mkdir(\"/DATA\");\n"
     "microSDexp.rmdir(\"/DATA\");  // must be empty</pre>";
 
@@ -658,7 +658,7 @@ static void handleMkdir() {
   }
 }
 
-// POST /action/rmdir dir=/NEWDIR — empty dirs only (SdFat rule).
+// POST /action/rmdir dir=/NEWDIR — empty dirs only (filesystem rule).
 static void handleRmdir() {
   static char dir[MAX_PATH];
   copyArg("dir", dir, sizeof(dir));

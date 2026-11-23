@@ -1,7 +1,7 @@
 # DualModuleMirror
 
 Two modules on the same I²C bus — `moduleA` at `0x6E`, `moduleB` at `0x6C` —
-each with its own file handle and scratch buffer. Every frame is appended to
+each with its own file handle and I/O buffer. Every frame is appended to
 both cards; if Card A reports a `stickyError()` the sketch stops using it and
 continues logging to Card B without dropping frames.
 

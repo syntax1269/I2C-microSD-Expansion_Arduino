@@ -5,7 +5,7 @@ primaries, a dim dot chasing the strip twice, all off again.
 
 ## Wiring
 
-| Module | Strip |
+| Module | current firmware, protocol rev 2 |
 |---|---|
 | DATA pin (PA5 / PB2 / PB3) | DIN through ~330 R |
 | GND | GND |

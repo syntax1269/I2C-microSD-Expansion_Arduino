@@ -1,6 +1,6 @@
 # BasicReadWrite
 
-64 KB flow-paced round-trip + CRC32 (bench oracle `afulltest`).
+64 KB flow-paced round-trip + CRC32 (test reference `afulltest`).
 
 ## Run
 

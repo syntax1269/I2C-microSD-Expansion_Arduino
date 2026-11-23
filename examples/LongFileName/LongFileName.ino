@@ -62,7 +62,7 @@ void setup() {
   const char *d2 = "LongDirectoryName_LevelOne_0123456789/LongDirectoryName_LevelTwo_0123456789";
   const char *d3 = "LongDirectoryName_LevelOne_0123456789/LongDirectoryName_LevelTwo_0123456789/LongDirectoryName_LevelThree_0123456";
   bool m1 = microSDexp.mkdir(d1);
-  delay(200);  // worker settle between legacy ops (burst pacing)
+  delay(200);  // module settle between legacy ops (burst pacing)
   bool m2 = microSDexp.mkdir(d2);
   delay(200);
   bool m3 = microSDexp.mkdir(d3);

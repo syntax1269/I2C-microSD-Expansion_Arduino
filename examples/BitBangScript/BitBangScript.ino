@@ -20,9 +20,8 @@
 //      bit-bang engine (bitbangSetMode) first.
 //   2. Clear the workspace before buffering, otherwise the script runs on into
 //      whatever the previous script left in the workspace.
-//   3. The module masks its millis tick while the script plays and its
-//      watchdog is 8 s: keep scripts short, and start no I2C traffic until the
-//      script has finished (the delay after each play below).
+//   3. Keep scripts short, and start no I2C traffic until the script has
+//      finished (the delay after each play below).
 #include <I2C_microSD_Expansion.h>
 #include <Wire.h>
 

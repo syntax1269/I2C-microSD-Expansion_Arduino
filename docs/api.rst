@@ -75,7 +75,7 @@ File API
 .. cpp:function:: MicroSDExpFile *I2CmicroSD::activeFile()
 
    Return this instance's active file handle (the one ``openFile()`` fills).
-   Each instance owns its handle and scratch buffer, so multiple modules on
+   Each instance owns its handle and I/O buffer, so multiple modules on
    the bus stay independent. Define ``I2CMICROSD_GLOBAL_STATE=1`` to use one
    shared handle/buffer for the smallest RAM footprint (single instance only).
 

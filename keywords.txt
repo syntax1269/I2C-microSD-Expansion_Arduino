@@ -43,6 +43,10 @@ diagnostics	KEYWORD2
 version	KEYWORD2
 firmwareBanner	KEYWORD2
 firmwareClockHz	KEYWORD2
+moduleClockHz	KEYWORD2
+readPinMode	KEYWORD2
+readAllPinModes	KEYWORD2
+volumeName	KEYWORD2
 temperatureK	KEYWORD2
 adcPA5	KEYWORD2
 setPinMode	KEYWORD2
