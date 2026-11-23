@@ -41,7 +41,7 @@ file handle and shared staging buffer are not protected against nested calls.
 
 - **Arduino-compatible board** with an I²C (Wire) peripheral — Uno/Nano, Mega,
   ESP32, ESP8266, RP2040, SAMD, ATtiny (via TinyWireM), and others.
-- **I²C microSD Expansion module** with a FAT16/FAT32-formatted microSD card.
+- **I²C microSD Expansion module** with a microSD card (FAT16/FAT32, or an exFAT card the module can format in place — no PC needed).
 - Call `version()` at startup to confirm the module answers with protocol
   revision 2.
 
@@ -420,7 +420,7 @@ Open any example from **File → Examples → I2C_microSD_Expansion** in the IDE
 | `TIMEOUT` | Bus too slow for the operation | Try 100/400 kHz; timeouts scale with the clock |
 | Short reads / NACKs on a Raspberry Pi (Pi 4 or earlier) | Broadcom BSC silicon bug with clock stretching | Add `dtoverlay=i2c-gpio` to `/boot/config.txt`, or use a Pi 5 |
 | `OVERFLOW` | Writing faster than the module commits | Slow down; the library flow-paces automatically |
-| Card not mounted | exFAT or unformatted card | Reformat to FAT16/FAT32 |
+| Card not mounted | exFAT or unformatted card | Call `format()` once — the module rebuilds the FAT in place; no PC needed |
 | `MICROSDEXP_NO_CARD` | No card inserted | Insert a card; `cardPresent()` reports the state |
 | Strip stays dark | Pin not an output, or wrong data pin | `setPinMode(pin, 0)` first; check the strip DIN |
 | Last pixels show an old colour | I²C reached the module mid-frame | Wait a frame time after `showNeoPixels()` |

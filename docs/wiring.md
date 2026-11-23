@@ -73,7 +73,7 @@ southbridge uses Synopsys DesignWare I²C and is unaffected. See
 
 ## Before you start
 
-1. Format the microSD card as **FAT16 or FAT32** (exFAT is not supported).
+1. Insert a microSD card. If it is unformatted or came as exFAT (common for cards over 32 GB), call `format()` once from your sketch — the module rebuilds it as FAT16/FAT32 in place, with no PC.
 2. Verify the module is visible with an I²C scanner — it should answer at
    `0x6E` (or one of `0x6A`–`0x6F` if re-addressed).
 3. Check `version()` and `cardInfo()` in your sketch to confirm firmware and
