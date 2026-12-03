@@ -10,6 +10,11 @@
 #define I2C_BUS Wire
 #endif
 
+// One I2C controller, one clock: this is bus state, not module state. begin()
+// and configureBus() are the only writers, so timeout scaling in every
+// instance always matches the rate the bus is actually running at.
+uint32_t I2CmicroSD::_busHz = 0;
+
 #if I2CMICROSD_GLOBAL_STATE
 // Legacy shared state (smallest RAM, single-instance builds only). By default
 // these live on each I2CmicroSD instance instead — see I2CMICROSD_GLOBAL_STATE.
@@ -34,8 +39,8 @@ static bool hasVersionToken(const char *s) {
 
 
 I2CmicroSD::I2CmicroSD()
-    : _addr(I2CMICROSD_DEFAULT_ADDRESS),
-      _sclHz(0),
+    : _capsOk(false),
+      _addr(I2CMICROSD_DEFAULT_ADDRESS),
       _pollMs(I2CMICROSD_POLL_MS),
       _flowPollMs(I2CMICROSD_FLOW_POLL_MS),
       _readChunk(I2CMICROSD_READ_CHUNK_BYTES),
@@ -196,15 +201,17 @@ MicroSDExpError I2CmicroSD::normalizeWire(uint8_t wireErr) const {
   }
 }
 
-// Timeout scaling: base x 100000/sclHz, but never below base.
+// Timeout scaling: base x 100000/busHz, but never below base.
 // Module processing time (SPI, FAT mount) does not track the I2C clock: at 1 MHz the
 // host still waits 15 s fixed. Scale *up* only below 100 kHz; below 50 kHz
-// Sm force >=2x base, cap 120 s.
+// Sm force >=2x base, cap 120 s. busHz is shared, so every instance agrees
+// even if another instance reconfigured the controller.
 uint32_t I2CmicroSD::scaleTimeout(uint32_t base) const {
-  if (_sclHz == 0) return base;
-  uint64_t scaled = (uint64_t)base * 100000UL / (uint64_t)_sclHz;
+  uint32_t busHz = busClockHz();
+  if (busHz == 0) return base;
+  uint64_t scaled = (uint64_t)base * 100000UL / (uint64_t)busHz;
   if (scaled < (uint64_t)base) scaled = (uint64_t)base;
-  if (_sclHz < 50000UL) {
+  if (busHz < 50000UL) {
     uint64_t dbl = (uint64_t)base << 1;
     if (scaled < dbl) scaled = dbl;
   }
@@ -224,9 +231,26 @@ void I2CmicroSD::recoverBus() {
   }
 }
 
+void I2CmicroSD::configureBus(uint32_t clockHz) {
+  if (clockHz == 0) return;  // 0 = "leave the bus as it is"
+  _busHz = clockHz;
+#if !defined(Tinyi2cStorage)
+  // TinyWireM has no setClock in v1.1.4 (USI fixed); normal: use it. begin()
+  // re-applies this after Wire.begin(), which can reset the divider.
+  I2C_BUS.setClock(clockHz);
+#endif
+}
+
+uint32_t I2CmicroSD::busClockHz() {
+  return _busHz;
+}
+
+bool I2CmicroSD::begin(uint8_t address) {
+  return begin(address, 0);
+}
+
 bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
   _addr = address;
-  _sclHz = clockHz;
 #if !I2CMICROSD_NO_ASYNC
   resetAsyncState();  // a re-begin follows a power cycle / reconnect
 #endif
@@ -245,10 +269,17 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
     I2C_BUS.begin();
     _wireBegun = true;
   }
-  // Tiny: TinyWireM has no setClock in v1.1.4 (USI fixed); normal: use it.
-#if !defined(Tinyi2cStorage)
+  // The clock is a controller property, not a module property. An explicit
+  // clockHz reconfigures the shared bus; the one-argument begin() keeps the
+  // configured rate, applying 400 kHz only on a bus nobody has set up yet.
   if (clockHz != 0) {
-    I2C_BUS.setClock(clockHz);
+    configureBus(clockHz);
+  } else if (busClockHz() == 0) {
+    configureBus(400000);
+  }
+#if !defined(Tinyi2cStorage)
+  if (busClockHz() != 0) {
+    I2C_BUS.setClock(busClockHz());  // Wire.begin() may have reset the divider
   }
 #endif
 
@@ -257,6 +288,13 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
   StatusFrame st;
   if (readStatus(st)) {
     _lastError = MICROSDEXP_OK;
+    // Capability discovery: query opportunistically. A NACK from older firmware
+    // is expected and must not make begin() fail.
+    {
+      MicroSDExpError saved = _lastError;
+      _capsOk = readCapabilitiesRaw(&_caps);
+      _lastError = saved;
+    }
     return true;
   }
   // Fallback for re-addressed modules only. A bare 12-byte STATUS reply is not
@@ -278,6 +316,11 @@ bool I2CmicroSD::begin(uint8_t address, uint32_t clockHz) {
 #endif
     if (plausible) {
       _lastError = MICROSDEXP_OK;
+      {
+        MicroSDExpError saved = _lastError;
+        _capsOk = readCapabilitiesRaw(&_caps);
+        _lastError = saved;
+      }
       return true;                     // _addr stays on the confirmed address
     }
     _addr = saved;
@@ -302,6 +345,76 @@ bool I2CmicroSD::readStatus(StatusFrame &out) {
   out.result = (uint32_t)_scratch[8] | ((uint32_t)_scratch[9] << 8) |
                ((uint32_t)_scratch[10] << 16) | ((uint32_t)_scratch[11] << 24);
   return true;
+}
+
+// CRC-16/CCITT-FALSE over capability frame bytes 0..29.
+static uint16_t capsCrc16(const uint8_t *p, uint8_t len) {
+  uint16_t crc = 0xFFFF;
+  while (len--) {
+    crc ^= (uint16_t)(*p++) << 8;
+    for (uint8_t bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+    }
+  }
+  return crc;
+}
+
+bool I2CmicroSD::readCapabilitiesRaw(Capabilities *out) {
+#if I2CMICROSD_SCRATCH_BYTES < 32
+  // Tiny builds with a smaller staging buffer cannot hold the 32-byte frame.
+  _lastError = MICROSDEXP_UNSUPPORTED;
+  return false;
+#else
+  uint8_t err = sendCmd(MICROSDEXP_CMD_CAPABILITIES, nullptr, 0, false);
+  if (err != 0) {
+    _lastError = MICROSDEXP_UNSUPPORTED;   // old firmware NACKs 0x45
+    return false;
+  }
+  size_t n = receiveBytes(_scratch, 32);
+  if (n < 32) {
+    _lastError = MICROSDEXP_INVALID;      // short frame
+    return false;
+  }
+  uint16_t crc = capsCrc16(_scratch, 30);
+  uint16_t wireCrc = (uint16_t)_scratch[30] | ((uint16_t)_scratch[31] << 8);
+  if (_scratch[0] != 2 || crc != wireCrc || _scratch[21] > 1 || _scratch[22] == 0) {
+    _lastError = MICROSDEXP_INVALID;
+    return false;
+  }
+  // Parse bytes 0..29; never overlay the struct on the wire buffer.
+  Capabilities c;
+  c.rev = _scratch[0];
+  c.fwMajor = _scratch[1];
+  c.fwMinor = _scratch[2];
+  c.fwPatch = _scratch[3];
+  c.featuresA = (uint32_t)_scratch[4] | ((uint32_t)_scratch[5] << 8) |
+                ((uint32_t)_scratch[6] << 16) | ((uint32_t)_scratch[7] << 24);
+  c.featuresB = (uint32_t)_scratch[8] | ((uint32_t)_scratch[9] << 8) |
+                ((uint32_t)_scratch[10] << 16) | ((uint32_t)_scratch[11] << 24);
+  c.maxPath = (uint16_t)_scratch[12] | ((uint16_t)_scratch[13] << 8);
+  c.rxBlockBytes = (uint16_t)_scratch[14] | ((uint16_t)_scratch[15] << 8);
+  c.txBlockBytes = (uint16_t)_scratch[16] | ((uint16_t)_scratch[17] << 8);
+  c.expansionPinCount = _scratch[18];
+  c.cardDetectPresent = _scratch[19];
+  c.maxOpenFiles = _scratch[20];
+  c.currentStorageMode = _scratch[21];
+  c.maxFileName = _scratch[22];
+  if (out) *out = c;
+  _lastError = MICROSDEXP_OK;
+  return true;
+#endif
+}
+
+bool I2CmicroSD::capabilities(Capabilities *out) {
+  if (!_capsOk && !readCapabilitiesRaw(&_caps)) return false;
+  if (out) *out = _caps;
+  return true;
+}
+
+bool I2CmicroSD::supports(uint32_t featureBit) const {
+  return _capsOk && ((featureBit < 0x10000UL)
+                     ? ((_caps.featuresA & featureBit) != 0)
+                     : ((_caps.featuresB & (featureBit >> 16)) != 0));
 }
 
 // Bounded pre-read of opDone. Every wait loop captures the completion
@@ -846,6 +959,7 @@ void I2CmicroSD::reboot() {
   // must not leave _asyncPending set forever (it would reject all later ops).
   resetAsyncState();
 #endif
+  _capsOk = false;   // the capability frame is invalidated by a reset
   _lastError = normalizeWire(err);
 }
 
@@ -1188,6 +1302,25 @@ bool I2CmicroSD::writePin(uint8_t pin, uint8_t value) {
   return sendCmd(cmd, _scratch, 1, true) == 0;
 }
 
+bool I2CmicroSD::pwmWrite(uint8_t pin, uint8_t duty) {
+  // The module interprets the Control byte as a duty cycle when the pin is in
+  // PWM mode; pass it through unchanged (writePin's digital-only contract is
+  // deliberately left alone). PA0 has no PWM mode and the module NACKs it.
+  uint8_t cmd;
+  switch (pin) {
+    case MICROSDEXP_PIN_PA5: cmd = MICROSDEXP_CMD_PA5_CONTROL; break;
+    case MICROSDEXP_PIN_PB2: cmd = MICROSDEXP_CMD_PB2_CONTROL; break;
+    case MICROSDEXP_PIN_PB3: cmd = MICROSDEXP_CMD_PB3_CONTROL; break;
+    case MICROSDEXP_PIN_PA1: cmd = MICROSDEXP_CMD_PA1_CONTROL; break;
+    case MICROSDEXP_PIN_PA4: cmd = MICROSDEXP_CMD_PA4_CONTROL; break;
+    default:
+      _lastError = MICROSDEXP_INVALID;
+      return false;
+  }
+  _scratch[0] = duty;
+  return sendCmd(cmd, _scratch, 1, true) == 0;
+}
+
 bool I2CmicroSD::openAppend(const char *path) {
 #if !I2CMICROSD_NO_ASYNC
   if (_asyncPending) { _lastError = MICROSDEXP_INVALID; return false; }
@@ -1321,7 +1454,8 @@ bool I2CmicroSD::openRead(const char *path) {
 // Flow-paced push: only when rxFree >= len, poll 2 ms
 // while waiting, 0 blind sleeps. 400 attempts, 1 ms NACK retry.
 bool I2CmicroSD::pushWriteBlock(const uint8_t *data, size_t len) {
-  uint16_t maxAttempts = (_sclHz != 0 && _sclHz < 50000UL) ? 1200 : 400;
+  uint32_t busHz = busClockHz();
+  uint16_t maxAttempts = (busHz != 0 && busHz < 50000UL) ? 1200 : 400;
   for (uint16_t attempt = 0; attempt < maxAttempts; attempt++) {
     StatusFrame st;
     if (!readStatus(st)) {
@@ -1497,6 +1631,45 @@ bool I2CmicroSD::close() {
     _lastError = MICROSDEXP_OK;
   }
   return ok;
+}
+
+// One-shot convenience helpers. close() already waits for commit before it
+// closes (and is a no-op for append, which commits each chunk as it is sent),
+// so there is no separate sync() step here.
+bool I2CmicroSD::writeFile(const char *path, const uint8_t *data, size_t len) {
+  if (!path || !data) { _lastError = MICROSDEXP_INVALID; return false; }
+  if (!openWrite(path)) return false;
+  if (len != 0 && write(data, len) != len) {
+    close();  // release the handle even on a short/partial write
+    return false;
+  }
+  return close();  // syncs and commits before returning
+}
+
+bool I2CmicroSD::appendFile(const char *path, const uint8_t *data, size_t len) {
+  if (!path || !data) { _lastError = MICROSDEXP_INVALID; return false; }
+  if (!openAppend(path)) return false;
+  if (len != 0 && write(data, len) != len) {
+    close();
+    return false;
+  }
+  return close();  // each chunk was already committed atomically
+}
+
+static size_t textLength(const char *s) {
+  size_t n = 0;
+  while (s[n]) n++;  // no string.h dependency
+  return n;
+}
+
+bool I2CmicroSD::writeText(const char *path, const char *text) {
+  if (!text) { _lastError = MICROSDEXP_INVALID; return false; }
+  return writeFile(path, reinterpret_cast<const uint8_t *>(text), textLength(text));
+}
+
+bool I2CmicroSD::appendText(const char *path, const char *text) {
+  if (!text) { _lastError = MICROSDEXP_INVALID; return false; }
+  return appendFile(path, reinterpret_cast<const uint8_t *>(text), textLength(text));
 }
 
 // ---- File API (extern "C") ----------
@@ -1718,8 +1891,8 @@ void I2CmicroSD::diagnostics (Print &out) {
   out.println((unsigned int)_addr, HEX);
 
   out.print(F("I2C speed:         "));
-  out.print(_sclHz / 1000UL);
-  out.println(F(" kHz (configured)"));
+  out.print(busClockHz() / 1000UL);
+  out.println(F(" kHz (shared bus)"));
 
 #if !defined(Tinyi2cStorage) && !defined(I2CSDMODULE_MINIMAL)
   uint32_t mhz = moduleClockHz();

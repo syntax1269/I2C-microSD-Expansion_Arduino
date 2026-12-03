@@ -91,7 +91,8 @@ void setup() {
   microSDexp.bitbangClear();
   ok = playScript(BURST, (uint8_t)sizeof(BURST), 100) && ok;
 
-  Serial.println(ok ? F("BitBangScript: PASS") : F("BitBangScript: FAIL"));
+  Serial.println(ok ? F("BitBangScript: demo complete")
+                     : F("BitBangScript: finished with errors - see above"));
 }
 
 void loop() {}

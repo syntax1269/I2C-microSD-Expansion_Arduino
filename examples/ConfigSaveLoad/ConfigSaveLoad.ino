@@ -1,21 +1,35 @@
-// ConfigSaveLoad.ino — persistent settings with checked queries and a
-// staged (temp + remove + rewrite) update.
-//
-// Shows:
-//   * exists(path, &present) — a checked query: "missing" is not confused
-//     with an I2C/card error;
-//   * fileSize(path, &size)  — the checked overload, used before reading;
-//   * a small, validated config format with a checksum so a half-written
-//     file is detected at boot and replaced with defaults;
-//   * write-to-temp, then remove() the live file, then rewrite it, so the
-//     live settings are never truncated in place.
-//
-// NOTE: the module has no atomic rename command. A power loss in the narrow
-// window between remove() and the final rewrite can leave no CONFIG.INI;
-// the checksum check below makes that a safe fallback to defaults, never a
-// corrupt setting that the sketch would act on.
-//
-// Full build only (remove() and fileSize() are compiled out in minimal builds).
+/* ============================================================================
+   ConfigSaveLoad — settings that survive a reboot, and a bad write
+   ============================================================================
+
+   WHAT YOU WILL LEARN
+     * keep a small configuration file with a checksum,
+     * use checked queries so "missing" is not confused with "bus error",
+     * stage and verify an update, and detect an incomplete file on boot.
+
+   WHAT YOU NEED
+     * the module, a FAT card and 2-wire I2C wiring,
+     * a serial console at 115200 baud.
+
+   WHAT YOU WILL SEE
+       ConfigSaveLoad: created default config
+       T=512,I=250,X=9A
+       ConfigSaveLoad: settings updated
+
+   THE SAFE UPDATE PATTERN
+     1. Write the complete new content to a temporary name.
+     2. Remove the live file.
+     3. Write the staged content under the live name.
+     4. Delete the temporary file.
+
+   The module has no atomic rename, so a power cut between steps 2 and 3 can
+   leave no CONFIG.INI. That is deliberate and safe: the checksum check below
+   rejects a partial file and the sketch falls back to defaults, so the worst
+   case is "settings reset", never "sketch acts on corrupt settings".
+
+   Full build only: remove() and fileSize() are compiled out of the minimal
+   and Tiny flavors.
+   ========================================================================= */
 
 #include <Wire.h>
 #include <stdlib.h>

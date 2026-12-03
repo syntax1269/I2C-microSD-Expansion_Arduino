@@ -28,20 +28,20 @@ total bus capacitance matters at 1 MHz.
 
 ## Expansion pins
 
-Three spare MCU pins are brought out: **PA5**, **PB2**, **PB3**.
+Three spare pins are brought out: **PA5**, **PB2**, **PB3**.
 
 | Signal | Pin ID | Capabilities |
 |---|---|---|
 | PA5 | `5` | Digital output, PWM, 12-bit ADC input |
 | PB2 | `2` | Digital output, PWM |
-| PB3 | `3` | Digital output (no ADC on this part) |
+| PB3 | `3` | Digital output, PWM mode (threshold output, not a smooth fade) |
 
 Three more user pins are also exposed: **PA0** (ID 0, digital only),
 **PA1** (ID 1, digital/PWM) and **PA4** (ID 4, digital/PWM/ADC). ID `7` is
 reserved.
 
 These are **3.3 V logic**. To drive a 5 V WS2812B strip, use a level shifter on
-the strip's DIN. Pin IDs are the MCU port numbers, not connector positions.
+the strip's DIN. Pin IDs are the module port numbers, not connector positions.
 
 See [Expansion Pins](../wiki/Expansion-Pins.md) for the raw commands.
 

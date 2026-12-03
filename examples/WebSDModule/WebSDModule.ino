@@ -1,5 +1,5 @@
 // WebSDModule.ino — ESP32 Wi-Fi WebServer + Explorer GUI for the I²C microSD Expansion
-// I²C microSD Expansion module (protocol revision 2).
+// with the I²C microSD Expansion module, over 2-wire I2C.
 //
 // WHAT THIS SKETCH IS
 // --------------------
@@ -120,9 +120,9 @@ static void copyUri(char *dst, size_t cap) {
 // --- Output escaping -------------------------------------------------------
 // Filenames and DIR arguments come from the card or the request. Never place
 // them in HTML, attributes, JS literals or JSON without encoding first.
-static void htmlEscape(const char *src, char *dst, size_t cap) {
+static const char *htmlEscape(const char *src, char *dst, size_t cap) {
   size_t o = 0;
-  if (cap == 0) return;
+  if (cap == 0) return dst;
   for (const char *p = src; *p && o + 6 < cap; ++p) {
     switch (*p) {
       case '&': memcpy(dst + o, "&amp;", 5); o += 5; break;
@@ -134,13 +134,14 @@ static void htmlEscape(const char *src, char *dst, size_t cap) {
     }
   }
   dst[o] = '\0';
+  return dst;
 }
 
 // Percent-encode for href/query components and JavaScript string literals.
-static void urlEncode(const char *src, char *dst, size_t cap) {
+static const char *urlEncode(const char *src, char *dst, size_t cap) {
   static const char hex[] = "0123456789ABCDEF";
   size_t o = 0;
-  if (cap == 0) return;
+  if (cap == 0) return dst;
   for (const char *p = src; *p && o + 3 < cap; ++p) {
     unsigned char c = (unsigned char)*p;
     if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -154,11 +155,12 @@ static void urlEncode(const char *src, char *dst, size_t cap) {
     }
   }
   dst[o] = '\0';
+  return dst;
 }
 
-static void jsonEscape(const char *src, char *dst, size_t cap) {
+static const char *jsonEscape(const char *src, char *dst, size_t cap) {
   size_t o = 0;
-  if (cap == 0) return;
+  if (cap == 0) return dst;
   for (const char *p = src; *p && o + 6 < cap; ++p) {
     unsigned char c = (unsigned char)*p;
     switch (c) {
@@ -174,6 +176,7 @@ static void jsonEscape(const char *src, char *dst, size_t cap) {
     }
   }
   dst[o] = '\0';
+  return dst;
 }
 
 // Distinct slots so several values can be escaped in one snprintf call.
@@ -469,7 +472,7 @@ static void handleRoot() {
                    "<pre>// microSDexp.mkdir(\"/DATA\");  microSDexp.rmdir(\"/DATA\");</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Version</h3><p class=muted>0x0F read</p>"
                    "<p><a href='/api/version'>open /api/version</a></p>"
-                   "<pre>// char v[24]; microSDexp.version(v, 24);</pre></div>"
+                   "<pre>// char v[96]; microSDexp.version(v, sizeof(v));</pre></div>"
                    "</div>"
                    "<p class=muted>Try-it (curl):<br><code>curl 'http://&lt;ip&gt;/api/status'</code> · "
                    "<code>curl 'http://&lt;ip&gt;/api/info'</code></p>"
@@ -478,7 +481,7 @@ static void handleRoot() {
                    "<h3>listDir</h3>%s<h3>write/append</h3>%s<h3>queries</h3>%s<h3>directories</h3>%s"
                    "<h3>curl</h3><pre>curl -F file=@test.txt http://&lt;ip&gt;/upload\ncurl -o test.txt 'http://&lt;ip&gt;/download?file=/test.txt'\n"
                    "curl 'http://&lt;ip&gt;/listSDCard?DIR=/'</pre></div>"
-                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I²C microSD Expansion · protocol rev 2 · zero-heap host library</footer>"
+                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I²C microSD Expansion · file storage over 2 wires</footer>"
                    "<div id=toast class=toast></div><script>"
                    "function showPanel(id,btn){for(const p of ['files','actions','code']){"
                    "document.getElementById('panel-'+p).style.display=(p===id?'block':'none');}"
@@ -810,12 +813,18 @@ static void handleApiStatus() {
 }
 
 static void handleApiVersion() {
-  char v[24];
+  // version() now returns the whole 3-line banner. Read it into a 96-byte
+  // buffer, then keep the first line ("v<version>") for the version field so
+  // existing API clients still see a single version token.
+  char v[96];
   if (g_microSDexp.version(v, sizeof(v)) == 0) {
     g_server.send(500, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
-  char b[64];
+  for (char *p = v; *p; ++p) {
+    if (*p == '\n' || *p == '\r') { *p = '\0'; break; }
+  }
+  char b[128];
   snprintf(b, sizeof(b), "{\"version\":\"%s\"}", J1(v));
   g_server.send(200, "application/json", b);
 }
@@ -928,10 +937,14 @@ void setup() {
   if (!g_microSDexp.begin(MICROSDEXP_ADDR, 1000000)) {
     Serial.println(F("microSD begin FAILED @0x6E"));
   } else {
-    char v[24];
-    g_microSDexp.version(v, sizeof(v));
-    Serial.print("microSD version: ");
-    Serial.println(v);
+    char v[96];
+    if (g_microSDexp.version(v, sizeof(v)) != 0) {
+      for (char *p = v; *p; ++p) {
+        if (*p == '\n' || *p == '\r') { *p = '\0'; break; }
+      }
+      Serial.print("microSD version: ");
+      Serial.println(v);
+    }
   }
   g_server.on("/", handleRoot);
   g_server.on("/listSDCard", handleList);

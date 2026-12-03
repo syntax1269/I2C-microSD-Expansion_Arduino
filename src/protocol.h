@@ -71,6 +71,7 @@
 #define MICROSDEXP_CMD_BITBANG_CLEAR     0x2E  // write: flush workspace to zeros
 #define MICROSDEXP_CMD_REBOOT       0x2F  // write: reboot module
 #define MICROSDEXP_CMD_CARD_PRESENT 0x39  // read: 1 byte, 1 = card inserted
+#define MICROSDEXP_CMD_CAPABILITIES 0x45  // read: 32-byte capability frame
 
 // Module expansion pin IDs (as used by the bit-bang and pin-control commands).
 #define MICROSDEXP_PIN_PA0  0

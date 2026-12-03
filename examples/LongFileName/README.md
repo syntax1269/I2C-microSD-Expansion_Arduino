@@ -1,12 +1,11 @@
 # LongFileName
 
-3-level LFN nesting, 5 random files 500–2000 B (deterministic LCG, no `rand()`).
+Demonstrates long filenames (up to 259 characters) and nested directories.
 
-- Creates `LongDirectoryName_LevelOne_…/LevelTwo_…/LevelThree_…`
-- Round-trips 5 files (streamed 64 B chunks, verify on the fly)
-- `listDir` on the deepest dir → expects `count=5`
+The sketch creates a directory tree with `mkdir()`, writes files with long names
+using `openWrite()`, lists the directory with `listDir()`, and reads the entries
+back. It shows the module's path semantics: `/` separator, `DIR/FILE` and
+`/DIR/FILE` equivalent, and a trailing `/` meaning a directory.
 
-Prints one line per file + `PASS (5/5 + list)` (5/5 + 3/3).
-
-
-
+Note: the Minimal and Tiny builds use short (8.3 or 31-character) names. This
+example needs the default full build.

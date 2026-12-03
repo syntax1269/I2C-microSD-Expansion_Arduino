@@ -1,11 +1,12 @@
 # FileSizeCheck
 
-`FILE_SIZE` latch + sized read — no blind reads.
+Shows how to query a file's size **without opening it**, then open it and read
+exactly that many bytes.
 
-Write P1 (create `"w"`), append P2 (`"a"` → legacy `0x04`), query `fileSize()`
-(status-result latch), read exactly that many bytes and verify P1+P2.
+After uploading, the sketch writes a small known file, calls `fileSize()` to get
+its length, opens it with `openRead()`, reads that many bytes, and confirms the
+data matches. It demonstrates `FILE_SIZE` / the `STATUS.result` latch used
+behind the scenes — useful when you want to size a buffer before reading.
 
-Prints `FILE_SIZE=...` + `PASS`.
-
-
-
+See [File Operations](../../wiki/File-Operations.md) for the raw-command
+equivalent.

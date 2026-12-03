@@ -103,7 +103,8 @@ void setup() {
   fillFrame(0, 0, 0);
   ok = sendFrame() && ok;
 
-  Serial.println(ok ? F("NeoPixelBlit: PASS") : F("NeoPixelBlit: FAIL"));
+  Serial.println(ok ? F("NeoPixelBlit: demo complete")
+                     : F("NeoPixelBlit: finished with errors - see above"));
 }
 
 void loop() {}

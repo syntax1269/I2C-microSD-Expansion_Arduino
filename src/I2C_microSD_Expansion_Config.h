@@ -1,7 +1,8 @@
 #ifndef I2C_MICROSD_EXPANSION_CONFIG_H
 #define I2C_MICROSD_EXPANSION_CONFIG_H
-// I2C_microSD_Expansion_Config.h — sketch knobs only. No MCU macros.
-// Timeout scaling: timeoutScaled = base x 100000/sclHz, >=2x below 50 kHz Sm.
+// I2C_microSD_Expansion_Config.h — sketch knobs only. No board-specific macros.
+// Timeout scaling: timeoutScaled = base x 100000/busHz, >=2x below 50 kHz Sm.
+// busHz is the shared controller clock set by configureBus()/begin(addr, hz).
 //   Bus-busy recovery is opt-in via recoverBus(); per-core Wire error table
 //   also lands here / in protocol.h.
 
@@ -44,7 +45,7 @@
 #define I2CMICROSD_READ_CHUNK_MAX 256    // hard per-core cap (overridden below)
 #define I2CMICROSD_POLL_MS 10            // STATUS poll pause
 #define I2CMICROSD_FLOW_POLL_MS 2        // rxFree re-check while write-blocked
-#define I2CMICROSD_OP_TIMEOUT_MS 15000   // x (100000/sclHz) at low clocks; >=2x below 50 kHz
+#define I2CMICROSD_OP_TIMEOUT_MS 15000   // x (100000/busHz) at low clocks; >=2x below 50 kHz
 #define I2CMICROSD_COMMIT_TIMEOUT_MS 30000
 // A full FAT rebuild takes tens of seconds on a large card (a 7.4 GB card
 // measures ~52 s). format() waits on this unscaled budget instead of

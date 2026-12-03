@@ -23,7 +23,7 @@ The host owns the bus (``Wire.begin()``), just like any other I²C device.
        Serial.println(F("module not found"));
        while (1) delay(10);
      }
-     File *f = openFile(&microSDexp, "HELLO.TXT", "w");
+     MicroSDExpFile *f = openFile(&microSDexp, "HELLO.TXT", "w");
      if (f) {
        const uint8_t msg[] = "HELLO-WORLD";
        fileWrite(f, msg, sizeof(msg) - 1);
@@ -39,7 +39,8 @@ Requirements
 * An Arduino board with a ``Wire`` I²C bus (AVR, ATtiny85 via TinyWireM,
   ESP32, ESP8266 and RP2040 are supported).
 * An I²C microSD Expansion module with a microSD card (FAT16/FAT32, or an exFAT card the module can format in place — no PC needed).
-*   the banner frame and the measured-clock report.
+* Call ``version()`` at startup for the three-line identification banner and
+  ``moduleClockHz()`` for the measured CPU clock.
 
 Installation
 ------------
@@ -52,11 +53,19 @@ library itself.
 Design notes
 ------------
 
-* One file can be open at a time. ``close()`` and ``sync()`` return only after
-  the bytes are committed to the card.
-* The library is not reentrant or interrupt-safe: use one instance from one
-  call site. The single file handle and shared staging buffer are not
-  protected against nested calls.
+* One file can be open per module at a time. ``close()`` and ``sync()`` return
+  only after the bytes are committed to the card.
+* State is per instance by default: each ``I2CmicroSD`` owns its active-file
+  handle and fixed I/O buffer, so several modules on one bus stay independent.
+  ``I2CMICROSD_GLOBAL_STATE=1`` restores the legacy shared handle/buffer for
+  one instance only (smallest RAM).
+* The physical bus is shared. One ``Wire`` controller supplies the pins and the
+  clock for every module; configure the clock once with
+  :cpp:func:`I2CmicroSD::configureBus` and call ``begin(address)`` per module.
+* The library is not reentrant, interrupt-safe or thread-safe: do not call it
+  from an ISR, and serialize calls if more than one task can reach the same
+  instance or the bus. Per-instance state separates modules, not concurrent
+  calls.
 * Expansion-pin modes apply in RAM only. Call :cpp:func:`I2CmicroSD::savePINMode` once when
   your configuration is final to persist them to the module's EEPROM.
 
@@ -74,11 +83,11 @@ Design notes
 .. toctree::
     :caption: Links
 
-    Source repository <https://github.com/syntax1269/I2C-microSD-Expansion>
+    Source repository <https://github.com/syntax1269/I2C-microSD-Expansion_Arduino>
     Arduino Library Manager <https://docs.arduino.cc/software/ide-v2/tutorials/ide-v2-installing-a-library/>
     CircuitPython port <https://i2c-microsd-expansion-circuitpython.readthedocs.io/>
-    Protocol reference <https://github.com/syntax1269/I2C-microSD-Expansion/blob/main/docs/protocol.md>
-    Wiring guide <https://github.com/syntax1269/I2C-microSD-Expansion/blob/main/docs/wiring.md>
+    Protocol reference <https://github.com/syntax1269/I2C-microSD-Expansion_Arduino/blob/main/docs/protocol.md>
+    Wiring guide <https://github.com/syntax1269/I2C-microSD-Expansion_Arduino/blob/main/docs/wiring.md>
 
 Indices and tables
 ------------------

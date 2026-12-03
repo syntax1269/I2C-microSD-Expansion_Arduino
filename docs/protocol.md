@@ -42,6 +42,42 @@ or a file-as-directory returns `ERROR` with no stream.
 | `0x19` | `ADC_READ_PB3` | — | Always `0xFF` (no ADC on PB3) |
 | `0x1C` | `PIN_STATE_READ` | — | Mask: PA5 = bit 0, PB2 = bit 1, PB3 = bit 2 |
 
+## Identification and info queries
+
+| Cmd | Name | Response |
+|---|---|---|
+| `0x0E` | `CLOCK` | W: 6 B `[year-2000, month, day, hour, minute, second]` (STOP applies). R: the same 6 bytes. See below. |
+| `0x0F` | `VERSION` | NUL-terminated 3-line banner: `v<version>`, `I2C microSD Expansion`, `Copyright (C) 2026 syntax1269@gmail.com`. No clock. |
+| `0x1B` | `MODULE_CLOCK` | 4 bytes LE — measured CPU frequency in Hz |
+| `0x1E` | `PIN_MODE_READ` | 6 bytes in order PA5, PB2, PB3, PA0, PA1, PA4; `0..4` = mode, `0xFF` = absent |
+| `0x1F` | `VOLUME_NAME` | 16 bytes, NUL-terminated FAT volume label (11 chars max) |
+
+The Arduino library maps these to `setClock()` / `readClock()` (`0x0E`),
+`version()` / `firmwareBanner()`, `moduleClockHz()`, `readPinMode()` /
+`readAllPinModes()` and `volumeName()`.
+`firmwareClockHz()` is a deprecated alias of `moduleClockHz()`; older firmware
+carried the clock in the VERSION banner instead.
+
+## Date/time (FAT file timestamps)
+
+`CLOCK (0x0E)` is a software RTC used for FAT file timestamps; it keeps advancing
+once set. On boot it defaults to `2026-11-01 00:00:00`.
+
+| Transaction | Bytes | Meaning |
+|---|---|---|
+| `W addr [0x0E, y, mo, d, h, mi, s]` | 7 (cmd + 6) | Set the date/time on STOP; `y` is `year-2000`. |
+| `R addr [0x0E] -> 6 bytes` | 6 | Read back `[year-2000, month, day, hour, minute, second]`. |
+
+Because the year is one byte, the host accepts `2000..2255`. The Arduino
+wrappers are `setClock(year, month, day, hour, minute, second)` and
+`readClock(&year, &month, &day, &hour, &minute, &second)`; a short reply makes
+`readClock()` return `false` with `MICROSDEXP_INVALID`. `diagnostics()` prints
+the value as a `Current Date/Time: YYYY-MM-DD HH:MM:SS` row. See
+`examples/SetClock`.
+
+Note that `MODULE_CLOCK (0x1B)` is a different thing: the measured CPU frequency,
+not the calendar clock.
+
 ## Bit-bang engine (0x2B–0x2E)
 
 | Cmd | Name | Payload | Behavior |
@@ -80,7 +116,7 @@ byte, or at the workspace end.
 
 ## Timeouts and clock
 
-`timeout = base × 100000 / scl_hz`, never below `base` (module time does not
+`timeout = base × 100000 / bus_hz`, never below `base` (module time does not
 track the bus clock), doubled below 50 kHz, capped at 120 s. `FORMAT` uses its own
 300 s budget. Per NXP UM10204, Standard-mode starts at 0 Hz and I²C uses static
 logic, so arbitrarily low clocks are valid; specifications call ≤100 kHz "Sm",

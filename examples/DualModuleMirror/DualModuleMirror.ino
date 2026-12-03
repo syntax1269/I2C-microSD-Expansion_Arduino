@@ -1,18 +1,42 @@
-// DualModuleMirror.ino — two independent modules on one I²C bus.
-//
-// moduleA answers at 0x6E, moduleB at 0x6C. Every log frame is appended to
-// both cards. If Card A starts failing (bad sector, card ejected, module
-// unplugged) its stickyError() latches the first failure, and the sketch
-// keeps logging to Card B without missing a frame.
-//
-// Provisioning (one time): both modules ship at 0x6E. This sketch can set
-// moduleB to 0x6C itself — see PROVISION_MODULE_B below. The safe sequence is
-// ALWAYS: disconnect module A, provision the remaining module, then reconnect
-// A and reset. Changing the address with both modules attached would move both
-// to 0x6C and leave the bus in conflict.
-//
-// Per-instance state is required: do not build with
-// -DI2CMICROSD_GLOBAL_STATE=1 for this sketch.
+/* ============================================================================
+   DualModuleMirror — write every record twice, keep going when one fails
+   ============================================================================
+
+   WHAT YOU WILL LEARN
+     * drive two modules from one sketch without cross-talk,
+     * mirror a record to both, and
+     * fail over cleanly using stickyError().
+
+   WHAT YOU NEED
+     * two modules on the same bus, one re-addressed to 0x6C (0x6E is the
+       factory address of both),
+     * one FAT card per module,
+     * a serial console at 115200 baud.
+
+   WHAT YOU WILL SEE
+       A: UP   addr=0x6E sticky=0
+       B: UP   addr=0x6C sticky=0
+       frame 1 -> A+B
+       ...
+       DualModuleMirror: Card A FAILED -> failing over to B
+       frame 42 -> B only
+
+   WHY stickyError() AND NOT lastError()
+     lastError() describes the most recent call and any internal call can
+     overwrite it. stickyError() remembers the first failure since
+     clearError(), which is what "this card is unreliable" means. Latch it
+     once and stop writing to that card, instead of retrying forever.
+
+   PROVISIONING (one time)
+     Both modules ship at 0x6E, so this sketch can set module B to 0x6C itself
+     - see PROVISION_MODULE_B below. The safe sequence is ALWAYS: disconnect
+     module A, provision the remaining module, reconnect A, press reset.
+     Changing the address with both attached would move both to 0x6C.
+
+   RAM NOTE
+     This sketch needs per-instance state. Do not build it with
+     -DI2CMICROSD_GLOBAL_STATE=1.
+   ========================================================================= */
 
 #include <Wire.h>
 #include <I2C_microSD_Expansion.h>
@@ -29,9 +53,10 @@ static bool aUp = false, bUp = false;
 static uint32_t frameNo = 0;
 
 static bool appendFrame(I2CmicroSD &m, const char *frame) {
-  // Each append is its own atomic one-shot transaction on the module, so
-  // close() needs no flush and even a sudden power loss costs at most one
-  // frame. openAppend() keeps the path in this instance's RAM only.
+  // Each 64 B chunk is its own committed APPEND on the module, so close()
+  // needs no flush. A frame fits one chunk, so an interrupted run costs at most
+  // that frame, not a half-committed one. Card-level power-loss persistence is
+  // still not guaranteed. openAppend() keeps the path in this instance's RAM.
   if (!m.openAppend("MIRROR.CSV")) return false;
   size_t len = strlen(frame), off = 0;
   while (off < len) {
@@ -98,8 +123,11 @@ void setup() {
   }
 #endif
 
-  aUp = cardA.begin(0x6E, 400000);
-  bUp = cardB.begin(0x6C, 400000);
+  // One I2C controller, one clock. Setting it per module would leave the last
+  // begin() call deciding the speed for both; configure the bus once instead.
+  I2CmicroSD::configureBus(400000);
+  aUp = cardA.begin(0x6E);
+  bUp = cardB.begin(0x6C);
   if (!aUp) Serial.println(F("DualModuleMirror: module A (0x6E) not found"));
   if (!bUp) Serial.println(F("DualModuleMirror: module B (0x6C) not found"));
 

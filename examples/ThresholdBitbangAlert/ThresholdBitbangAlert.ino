@@ -1,19 +1,33 @@
-// ThresholdBitbangAlert.ino — the module alone does the timed alert.
-//
-// Every 500 ms the host reads adcPA5() and temperatureK() from the module
-// and appends a CSV row. When the ADC crosses THRESHOLD it loads a short
-// strobe script into the module's bit-bang workspace and starts it on PB2.
-// The module then plays the 300 ms pulse train by itself; the host does
-// local work during that time and issues no I²C traffic until it is over.
-//
-// This is the unique hardware trick: precise, timed pin edges come from the
-// module, so bus latency cannot blur them, while the host is free to do
-// other non-I²C work. Keep the I²C bus quiet for the whole script — the
-// module's script engine and the I²C slave share the same interrupt context.
-//
-// Wiring: LED + resistor (or a scope probe) on PB2. A sensor on PA5 makes
-// the threshold meaningful; without one the raw ADC just floats.
-// Full build only: adcPA5()/temperatureK() are not in Tiny/minimal builds.
+/* ============================================================================
+   ThresholdBitbangAlert — log a sensor and strobe an alarm pin
+   ============================================================================
+
+   WHAT YOU WILL LEARN
+     * read the module's ADC, die temperature and clock in one sketch,
+     * log samples to CSV while watching a threshold,
+     * let the module play a timed pin script so the pulse is exact.
+
+   WHAT YOU NEED
+     * an analog sensor on the module's PA5 input (or a pot for testing),
+     * an LED + resistor, or a scope probe, on PB2,
+     * the module, a FAT card and 2-wire I2C wiring,
+     * a serial console at 115200 baud.
+
+   WHAT YOU WILL SEE
+       ThresholdBitbangAlert: logging to ALERT.CSV
+       ... one row every 500 ms, with a 300 ms strobe on PB2 when the
+       sensor crosses THRESHOLD ...
+       ThresholdBitbangAlert: DONE alerts=7
+
+   WHY THE MODULE PLAYS THE PATTERN
+     Precise, timed edges come from the module, so I2C latency cannot blur
+     them, and the host is free for other work while the script runs. The one
+     rule is to keep the bus quiet until the script finishes: the script
+     engine and the I2C slave share the module's interrupt context.
+
+   Full build only: adcPA5() and temperatureK() are not in the Tiny or
+   minimal flavors.
+   ========================================================================= */
 
 #include <Wire.h>
 #include <I2C_microSD_Expansion.h>

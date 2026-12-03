@@ -6,13 +6,17 @@ The [I²C microSD Expansion](https://github.com/syntax1269/I2C-microSD-Expansion
 the SD card and the FAT filesystem. Your sketch talks to it over plain I²C: open a
 file, write bytes, read them back, list a directory — without an SD library, SPI
 bus, level shifter, or a FAT stack in your sketch. The same module also exposes
-three spare expansion pins and an on-board bit-bang engine that can drive a
+spare expansion pins and an on-board bit-bang engine that can drive a
 WS2812B strip or play a timed pin script by itself.
 
 This is the **Arduino host library**. There are also
 [CircuitPython](https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython)
 and [Qwiic Python](https://github.com/syntax1269/I2C_microSD_Expansion_Qwiic_Py)
-ports with the same API and the same `microSDexp` instance name.
+ports with the same API and the same `microSDexp` instance name. The
+[MicroPython](https://github.com/syntax1269/I2C_microSD_Expansion_MicroPython),
+[ESP-IDF](https://github.com/syntax1269/I2C_microSD_Expansion_ESP-IDF) and
+[Zephyr](https://github.com/syntax1269/I2C_microSD_Expansion_Zephyr) ports
+expose the same wire protocol.
 
 ---
 
@@ -20,20 +24,35 @@ ports with the same API and the same `microSDexp` instance name.
 
 | Task | Without the module | With the module |
 |---|---|---|
-| Write a data files | SD library + SPI + 4+ pins + level shifting | `openWrite("log.csv")` → `write()` → `close()` |
+| Write a data file | SD library + SPI + 4+ pins + level shifting | `writeText("log.csv", row)` |
 | Read a config file | Same, plus FAT parsing and RAM buffers | `openRead("config.txt")` → `read()` |
 | List a directory | Write your own FAT directory parser | `listDir("/")` returns ready-to-use entries |
 | Check card health | Inspect the volume and card | `cardInfo()` returns capacity, FAT type, SPI clock |
 | Long filenames | LFN support costs code size | Works out of the box (paths up to 259 chars) |
 | Drive a WS2812B strip | LED library + RMT/SPI + extra pins | `showNeoPixels(pin, grb, count)` |
-| Pulse a spare pin | Another GPIO and a timer | `setPinMode()` / `writePin()` |
+| Pulse a spare pin | Another GPIO and a timer | `setPinMode()` / `pwmWrite()` |
 
-One file is open at a time by design. `close()` and `sync()` return only after the
-bytes are committed to the card, so a sudden power-off cannot leave a half-written
-file.
+One file is open per module at a time, by design. `close()` and `sync()` are a
+**committed-data barrier**: they return after the module reports the bytes
+written to the card (and, for `close()`, the file closed), so a clean restart
+sees them. They are **not** a power-failure transaction guarantee. The SD card
+may still be finishing internal flash work, and a cut during a directory or FAT
+metadata update can damage the filesystem. Use the staged, checksummed pattern
+in `ConfigSaveLoad` for settings that must survive an unclean cut.
 
-Not reentrant or interrupt-safe: use one instance from one call site. The single
-file handle and shared staging buffer are not protected against nested calls.
+State is **per instance** by default: each `I2CmicroSD` object owns its own
+active-file handle and fixed I/O buffer, so one object per module keeps several
+modules independent. Define `I2CMICROSD_GLOBAL_STATE=1` for the legacy single
+shared handle/buffer — smallest RAM, but safe for exactly one instance only.
+
+What is still shared is the **physical I²C bus**: one `Wire` controller, one set
+of pins and one clock for every module on it. Configure the clock once with
+`I2CmicroSD::configureBus()` and call `begin(address)` for each module.
+
+The library is not reentrant, interrupt-safe or thread-safe. Do not call it from
+an ISR, and serialize access if more than one task can reach the same instance
+or the bus; per-instance buffers protect modules from each other, not calls from
+each other.
 
 ---
 
@@ -42,8 +61,9 @@ file handle and shared staging buffer are not protected against nested calls.
 - **Arduino-compatible board** with an I²C (Wire) peripheral — Uno/Nano, Mega,
   ESP32, ESP8266, RP2040, SAMD, ATtiny (via TinyWireM), and others.
 - **I²C microSD Expansion module** with a microSD card (FAT16/FAT32, or an exFAT card the module can format in place — no PC needed).
-- Call `version()` at startup to confirm the module answers with protocol
-  revision 2.
+- Call `version()` at startup to read the module's three-line identification
+  banner. `diagnostics()` also prints the protocol revision, the module's
+  measured clock and the card's negotiated SPI clock.
 
 ---
 
@@ -105,10 +125,10 @@ void setup() {
     return;
   }
 
-  char ver[32];
+  char ver[96];                       // full 3-line banner needs ~72 bytes + NUL
   microSDexp.version(ver, sizeof(ver));
   Serial.print(F("module firmware: "));
-  Serial.println(ver);
+  Serial.println(ver);                // "v<version>\nI2C microSD Expansion\n..."
 
   // Write a file
   if (microSDexp.openWrite("HELLO.TXT")) {
@@ -129,9 +149,25 @@ void loop() {}
 ```
 
 The default address is `0x6E` and the default bus speed is 400 kHz. Speeds of
-100 kHz, 400 kHz, and 1 MHz are supported: `microSDexp.begin(0x6E, 1000000)`.
-`microSDexp.address()` returns the address `begin()` actually bound, so you can
-detect a validated fallback from a re-addressed module.
+100 kHz, 400 kHz, and 1 MHz are supported.
+
+The clock belongs to the I²C controller, not to a module: `begin(addr, hz)` calls
+`Wire.setClock(hz)` for the whole bus, so it changes the timing of every device
+on it. With more than one module, configure the bus once and use the
+one-argument form:
+
+```cpp
+I2CmicroSD::configureBus(400000);   // shared by every device on the bus
+moduleA.begin(0x6E);
+moduleB.begin(0x6C);
+```
+
+`configureBus()` records the rate, so every instance scales its timeouts from
+the clock actually in use. Calling `begin(addr, hz)` later reconfigures the bus
+for all devices; use it for a single module, or when you deliberately want to
+change speed at runtime. `microSDexp.address()` returns the address `begin()`
+actually bound, so you can detect a validated fallback from a re-addressed
+module.
 
 ---
 
@@ -139,19 +175,39 @@ detect a validated fallback from a re-addressed module.
 
 ### Writing and reading files
 
+For a single string or buffer, use the one-shot helpers — they open the file,
+write it, wait for the bytes to commit, and close it for you:
+
 ```cpp
-// Truncate/create and write
+// Create or truncate, write, commit, close
+microSDexp.writeText("data.log", "a,b,c\n");
+
+// Append: committed per 64 B chunk, already closed on the module
+const char row[] = "1,2,3\n";
+microSDexp.appendText("log.csv", row);
+
+// Binary buffers take a length (no strlen needed for text)
+uint8_t sample[3] = {0x01, 0x02, 0x03};
+microSDexp.appendFile("raw.bin", sample, sizeof(sample));
+```
+
+Append durability is per chunk, not per call. Each 64 B chunk is sent as its
+own APPEND operation and is on the card before the next one starts, so append
+mode needs no `sync()` or `close()`. A call that spans several chunks is **not
+transactional**: if the bus, card or power fails part-way, `appendFile()`
+returns `false` and the chunks already committed stay in the file. Treat the
+result as a valid prefix, not an all-or-nothing write. Keep one record within
+one chunk, or add a length/checksum and validate on read (see
+`ConfigSaveLoad`).
+
+For large files or incremental writes, keep the file open explicitly:
+
+```cpp
 microSDexp.openWrite("data.log");
 microSDexp.write((const uint8_t *)"a,b,c\n", 6);
 microSDexp.sync();                    // optional: commit without closing
-microSDexp.close();
+microSDexp.close();                   // call close() when you are done writing
 
-// Append (each write() is an atomic append)
-microSDexp.openAppend("log.csv");
-microSDexp.write(row, len);
-microSDexp.close();
-
-// Read, in chunks
 microSDexp.openRead("data.log");
 uint8_t buf[64];
 size_t got;
@@ -163,6 +219,8 @@ microSDexp.close();
 
 `write()` flow-paces automatically: if the module's buffers fill, it waits and
 retries instead of dropping bytes. `read()` returns `0` at end of file.
+`close()` on an append handle is a no-op — the module commits and closes each
+append chunk as it arrives.
 
 **C-style file API** (useful when you want a file handle):
 
@@ -208,8 +266,13 @@ if (microSDexp.cardInfo(&info)) {
                 (unsigned long)info.sectorCount, (unsigned long)info.sckHz);
 }
 
-char v[32];
-microSDexp.version(v, sizeof(v));        // e.g. "<version>"
+char v[96];
+microSDexp.version(v, sizeof(v));        // full 3-line banner, NUL-terminated
+uint32_t hz = microSDexp.moduleClockHz();// measured CPU clock (CMD 0x1B)
+char label[16];
+microSDexp.volumeName(label, sizeof(label)); // FAT volume label (CMD 0x1F)
+uint8_t mode;
+microSDexp.readPinMode(MICROSDEXP_PIN_PA5, &mode); // 0..4, 0xFF = absent
 uint16_t t = microSDexp.temperatureK();  // whole kelvin; 0xFFFF on error
 uint16_t a = microSDexp.adcPA5();        // 0xFFFF on error/unavailable
 ```
@@ -228,6 +291,32 @@ ADC count and has no fractional scaling; subtract 273.15 to get °C.
 Both `temperatureK()` and `adcPA5()` return `0xFFFF` on any failure —
 bus error, short read, or unavailable ADC channel — so check for it.
 
+### Date/time (FAT file timestamps)
+
+```cpp
+// The module's software RTC can be written and read.
+// It keeps advancing once set; set it at boot for correct FAT timestamps.
+if (!microSDexp.setClock(2026, 11, 22, 9, 30, 0)) {
+  // bad year (outside 2000..2255) or I2C error: check lastError()
+}
+
+uint16_t year = 0;
+uint8_t month = 0, day = 0, hour = 0, minute = 0, second = 0;
+if (microSDexp.readClock(&year, &month, &day, &hour, &minute, &second)) {
+  Serial.printf("clock: %04u-%02u-%02u %02u:%02u:%02u\r\n",
+                year, month, day, hour, minute, second);
+}
+```
+
+`CMD_CLOCK` (`0x0E`) carries six bytes `[year-2000, month, day, hour, minute,
+second]`. Writing them applies the date/time on STOP; reading the command byte
+alone returns the same six bytes. This is a software RTC value used for the FAT timestamps of newly created
+files; it keeps advancing once set. On boot the module starts at
+`2026-11-01 00:00:00`. `setClock()` rejects years outside `2000..2255` with
+`MICROSDEXP_INVALID`; `readClock()` returns `false` with `MICROSDEXP_INVALID`
+on a short frame. Both are full-build only (compiled out in minimal/Tiny
+builds). See `examples/SetClock/`.
+
 ### Expansion pins
 
 ```cpp
@@ -237,6 +326,10 @@ bus error, short read, or unavailable ADC channel — so check for it.
 microSDexp.setPinMode(MICROSDEXP_PIN_PB2, 0);  // mode 0 = digital output
 microSDexp.writePin(MICROSDEXP_PIN_PB2, 1);    // level 1 = high
 microSDexp.writePin(MICROSDEXP_PIN_PB2, 0);    // level 0 = low
+
+// PWM: select mode 1, then send a duty of 0..255 (PA0 has no PWM)
+microSDexp.setPinMode(MICROSDEXP_PIN_PA1, 1);  // 1 = PWM output
+microSDexp.pwmWrite(MICROSDEXP_PIN_PA1, 128);  // 50% duty
 
 uint16_t adc = microSDexp.adcPA5();            // PA5's 12-bit ADC input
 uint16_t adc4 = microSDexp.adcPin(MICROSDEXP_PIN_PA4);  // PA4 ADC
@@ -251,9 +344,10 @@ format values below are raw module protocol values and have no named aliases:
 
 | Call | Value | Meaning |
 |---|---|---|
-| `setPinMode(pin, 0)` | `0` | Digital output — the only mode this library uses |
-| `writePin(pin, 0)` | `0` | Drive the output low |
-| `writePin(pin, 1)` | `1` | Drive the output high (any nonzero value means high) |
+| `setPinMode(pin, 0)` | `0` | Digital output |
+| `setPinMode(pin, 1)` | `1` | PWM output (PA0 has no PWM; PB3 is threshold-only) |
+| `writePin(pin, 0/1)` | `0`/`1` | Digital output low / high (any nonzero means high) |
+| `pwmWrite(pin, duty)` | `0..255` | PWM duty; use after `setPinMode(pin, 1)` |
 | `format(0)` | `0` | **Automatic** — keep the card's existing FAT type |
 | `format(1)` | `1` | Force a FAT rebuild |
 
@@ -304,7 +398,8 @@ set (`SET_HIGH`, `SET_LOW`, `DELAY_US`, `DELAY_MS`, `LOOP_GOTO`).
 ### Housekeeping
 
 ```cpp
-microSDexp.setClockTime(2026, 11, 18, 12, 0, 0);  // set module clock
+microSDexp.setClock(2026, 11, 22, 9, 30, 0); // checked, full-year date/time
+microSDexp.setClockTime(26, 11, 18, 12, 0, 0);  // legacy 2-digit-year setter
 microSDexp.format(0 /* automatic */);               // DESTRUCTIVE: full card format
 microSDexp.reboot();                               // reboot the module
 ```
@@ -328,8 +423,11 @@ microSDexp.clearError();   // start a fresh error window
 `lastError()` is the result of the *most recent* call and may be overwritten by
 internal calls (for example, a `listDir()` drain). Use `stickyError()` for the
 first failure since `clearError()` when you need an error that internal traffic
-cannot hide. `version()` returns `0` with `MICROSDEXP_INVALID` when the caller's
-buffer is too small to reach the dotted version token in the banner.
+cannot hide. `version()` returns the whole three-line identification banner and
+its length; it returns `0` with `MICROSDEXP_INVALID` when the caller's buffer is
+too small to hold it (use 96 bytes). `firmwareBanner()` does the same read but
+truncates to fit. The clock is no longer in the banner — use `moduleClockHz()`
+(or its deprecated alias `firmwareClockHz()`).
 
 
 | Code | Meaning |
@@ -389,10 +487,11 @@ workspace write change with the host's I²C buffer
 | Example | Shows |
 |---|---|
 | `QuickStart` | Write a file and read it back — start here |
+| `OneShotFiles` | `writeText` / `appendText` / `appendFile` — no manual close |
 | `BasicReadWrite` | 64 KB round trip with CRC32 verification |
 | `FileSizeCheck` | Query size and read exactly that many bytes |
 | `LongFileName` | Long filenames and nested directories |
-| `AbruptRecovery` | Recover cleanly after mid-write power loss |
+| `AbruptRecovery` | Recover after an interrupted write, plus a directory/FAT metadata check and power-cut matrix |
 | `NeoPixelBlit` | WS2812B strip via the bit-bang engine |
 | `BitBangScript` | Token scripts for timed pin edges |
 | `WebSDModule` | ESP32 Wi-Fi file explorer (synchronous) |
@@ -406,6 +505,10 @@ workspace write change with the host's I²C buffer
 | `ConfigSaveLoad` | Checked queries and staged settings updates |
 | `DualModuleMirror` | Two modules, one bus, `stickyError()` failover |
 | `ThresholdBitbangAlert` | CSV logging + module-side strobe alert |
+| `CheckedQueries` | Checked `exists` / `fileSize` / `isDirectory` overloads |
+| `PwmFade` | PWM dimming on an expansion pin |
+| `TwoInstances` | Two modules on one bus with independent state |
+| `SetClock` | Set/read the software clock so new files get the right FAT timestamp |
 
 Open any example from **File → Examples → I2C_microSD_Expansion** in the IDE.
 
@@ -436,18 +539,24 @@ workaround, see
 
 ## Multiple modules / instance independence
 
-Each `I2CmicroSD` object owns its active file handle and I/O I/O buffer, so
-you can drive more than one module on the same bus without cross-talk:
+Each `I2CmicroSD` object owns its active file handle and I/O buffer, so
+you can drive more than one module on the same bus without cross-talk. The
+instances still share the physical controller, so configure its clock once:
 
 ```cpp
 I2CmicroSD moduleA, moduleB;
-moduleA.begin(0x6E, 400000);
-moduleB.begin(0x6C, 400000);
+Wire.begin();
+I2CmicroSD::configureBus(400000);   // shared by every module on this bus
+moduleA.begin(0x6E);
+moduleB.begin(0x6C);
 
 MicroSDExpFile *fa = openFile(&moduleA, "A.TXT", "w");
 MicroSDExpFile *fb = openFile(&moduleB, "B.TXT", "w");
 // fa and fb are distinct; each stays bound to its own module.
 ```
+
+This independence is about state, not concurrency: the library has no locks, so
+keep both instances on one call site/task (see the intro note above).
 
 `activeFile()` returns the handle owned by an instance. The C-style `openFile()`
 and `fileWrite()`/`fileRead()`/`fileClose()` helpers are unchanged.
@@ -468,8 +577,9 @@ this with timeouts, real-time loops, cooperative schedulers and ESP32 tasks.
 
 Timeouts scale up on slow buses (`base × 100000 / I2C_Hz`, floor `base`, 2× below
 50 kHz) and are **capped at 120 s** by the host. `format()` is the exception: it
-uses an unscaled 300 s budget. The module's diagnostics report shows the
-configured bus clock.
+uses an unscaled 300 s budget. The scaling uses the shared bus clock set by
+`configureBus()` / `begin(addr, hz)`, so multiple instances cannot disagree
+about it. The diagnostics report prints that shared rate.
 
 | Method | Typical wait | Worst case |
 |---|---|---|
@@ -483,8 +593,11 @@ configured bus clock.
 | `read()` | until bytes arrive | 30 s, up to 120 s cap |
 | `sync()` | until bytes commit | 30 s, up to 120 s cap |
 | `close()` | sync + one op wait | ~45 s typical, up to two capped waits |
+| `writeText()` / `writeFile()` | open + write + commit + close | same as `write()` + `close()` |
+| `appendText()` / `appendFile()` | one append per 64 B chunk | same as `write()` in append mode |
 | `format()` | destructive, long | 300 s (unscaled; not subject to the 120 s cap) |
-| `mkdir/rmdir/remove/exists/isDirectory/fileSize/version/firmwareBanner/cardInfo/listDir` | one op wait | 15 s, up to 120 s cap |
+| `mkdir/rmdir/remove/exists/isDirectory/fileSize/version/firmwareBanner/moduleClockHz/readPinMode/readAllPinModes/volumeName/cardInfo/listDir` | one op wait | 15 s, up to 120 s cap |
+| `setClock()` / `readClock()` | one I²C transaction | no wait loops (short frame → `INVALID`) |
 | `bitbang*()` / `showNeoPixels()` / `savePINMode()` | one I²C transaction | module-side execution is not awaited |
 | `diagnostics()` | a few STATUS reads | no wait loops |
 
@@ -584,24 +697,44 @@ void loop() {}
 I2C microSD Expansion
 ---------------------
 Module detected:   yes
-Firmware version:  <version>
+Current Date/Time: 2026-11-22 09:30:00
 Protocol version:  2
+Firmware version:  v<version>
+I2C microSD Expansion
+Copyright (C) 2026 syntax1269@gmail.com
 SD card detected:  yes
 Filesystem:        FAT32
+Volume Name:       <label or (none)>
 Capacity:          3810.0 MiB / 3.72 GiB
 Free space:        3801.9 MiB / 3.71 GiB
 I2C address:       0x6E
-I2C speed:         400 kHz (configured)
+I2C speed:         400 kHz (shared bus)
+Module Clock:      20000000 Hz
+PIN PA5:           DIGITAL_OUTPUT
+PIN PB2:           DIGITAL_OUTPUT
+PIN PB3:           DIGITAL_OUTPUT
+PIN PA0:           absent
+PIN PA1:           absent
+PIN PA4:           absent
 Communication:     OK
 ```
 
-It is safe to call when `begin()` failed; unreadable fields show as `n/a`.
+The three banner lines are printed verbatim, one per row, with no extra prefix.
+`Current Date/Time` is the module's software RTC (see above) printed as
+`YYYY-MM-DD HH:MM:SS`, or `n/a` when the read fails; `0xFF` pin modes print as
+`absent`. In `I2CSDMODULE_MINIMAL` / `Tinyi2cStorage` builds the new fields
+print `n/a (build flavor)`. It is safe to call when `begin()` failed; unreadable
+fields show as `n/a`.
 
 ## Documentation
 
 Full API documentation is published at https://i2c-microsd-expansion.readthedocs.io/ and can be built locally with `Sphinx <https://www.sphinx-doc.org/>`_ from `docs/`.
 
 ---
+
+## Ownership
+
+This port is owned and maintained solely by [syntax1269](https://github.com/syntax1269).
 
 ## License
 

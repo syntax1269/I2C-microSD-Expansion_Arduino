@@ -4,6 +4,83 @@ All notable changes to the Arduino host library are documented here. The format
 is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.52] - 2026-11-23
+
+### Added
+
+- **Capability discovery**: `CMD_CAPABILITIES (0x45)` plus `Capabilities`,
+  `capabilities()` and `supports(bit)`. The 32-byte frame is parsed field-by-field
+  (no struct overlay), with CRC-16/CCITT-FALSE validation over bytes 0..29.
+  `begin()` queries it opportunistically; a NACK from older firmware reports
+  `MICROSDEXP_UNSUPPORTED` (new error code 10) and is **non-fatal**.
+- **One-shot file helpers**: `writeText()` / `writeFile()` create or truncate,
+  write, commit and close in one call; `appendText()` / `appendFile()` append
+  atomically (no `close()` needed). The streaming API is unchanged.
+- **`pwmWrite(pin, duty)`** — explicit PWM output: send duty `0..255` as the
+  raw control byte after `setPinMode(pin, MICROSDEXP_PIN_MODE_PWM_OUTPUT)`.
+  PA0 is rejected; PB3 is a threshold output. New `examples/PwmFade/`.
+- **`moduleClockHz()`** — measured CPU clock from `CMD_MODULE_CLOCK` (`0x1B`,
+  4 bytes LE). `firmwareClockHz()` is now a deprecated alias.
+- **`readPinMode()` / `readAllPinModes()`** — read `CMD_PIN_MODE_READ` (`0x1E`),
+  six bytes in PA5, PB2, PB3, PA0, PA1, PA4 order (`0..4` = mode, `0xFF` =
+  pin absent). Unknown pin IDs return `false` with `0xFF`.
+- **`volumeName()`** — read the NUL-terminated FAT label from `CMD_VOLUME_NAME`
+  (`0x1F`, 16 bytes).
+- Protocol constants for all three commands plus `MICROSDEXP_PIN_MODE_*`
+  values. Minimal builds get no-op fallbacks for the new queries; Tiny builds
+  cull them along with the other optional query APIs.
+- **`setClock()` / `readClock()`** — checked, full-year access to the module's
+  software RTC date/time (`CMD_CLOCK` / `0x0E`). The wire carries
+  six bytes `[year-2000, month, day, hour, minute, second]`; the read returns
+  that same layout and converts the year back. `setClock()` rejects years
+  outside `2000..2255` with `MICROSDEXP_INVALID`; `readClock()` returns `false`
+  with `MICROSDEXP_INVALID` on a short frame. Full builds only, guarded like
+  `setClockTime()`. Added the `MICROSDEXP_CMD_CLOCK` protocol constant.
+- **`SetClock` example** — sets a realistic date/time at startup, verifies it
+  with `readClock()`, writes a file so FAT timestamps are correct, and prints
+  `diagnostics()`.
+
+### Changed
+
+- **`version()` now returns the whole identification banner.** CMD `0x0F`
+  answers with three NUL-terminated lines (version, product, copyright) and no
+  clock; `version()` returns that text and its length instead of scanning for a
+  dotted token. Buffers must hold the full banner (~72 bytes + NUL); 0 with
+  `MICROSDEXP_INVALID` is returned otherwise. `firmwareBanner()` is unchanged.
+- **`diagnostics(Print&)` field order/layout updated**: protocol version before
+  firmware banner, plus `Volume Name`, `Module Clock` and `PIN PA5`…`PIN PA4`
+  rows (`0xFF` prints as `absent`). Minimal/Tiny builds print
+  `n/a (build flavor)` for the new rows. A new `Current Date/Time` row
+  (`YYYY-MM-DD HH:MM:SS`) now follows `Module detected:` immediately (`n/a`
+  when the read fails, `n/a (build flavor)` in minimal/Tiny builds); all other
+  rows are unchanged.
+- README, `docs/api.rst`, `docs/protocol.md` and the wiki protocol reference
+  document the RTC read support and the new API/example.
+- Web examples now use 96-byte version buffers and keep the JSON `version`
+  field on the banner's first line.
+- Docs/wiki/protocol tables updated for the new banner and commands.
+
+### Documentation
+
+- **Every example rewritten as a tutorial.** Each sketch now opens with what you
+  will learn, what you need and what you should see, and explains the reasoning
+  behind each block (checked returns, buffer bounds, cleanup, timeouts) instead
+  of restating the code. Failure messages read as guidance rather than test
+  verdicts.
+- **README, docs and wiki aligned with the code.** Corrected the openFile()
+  example type, removed stale pairings in the examples index, documented the
+  capability-discovery and non-blocking APIs (previously missing from the API
+  reference), listed the two missing error codes, and matched every example in
+  the index to a real file.
+- **Sphinx builds clean for Read the Docs** with warnings treated as errors;
+  `docs/conf.py` now reports the real library version.
+- **Memory guidance instead of a build-lab table** — the wiki page now explains
+  which flavor fits which board and what it costs, with the old compile-matrix
+  internals removed.
+- Five examples that had no README (`AsyncWrite`, `CheckedQueries`,
+  `OneShotFiles`, `PwmFade`, `TwoInstances`) now have one, and all text files
+  are normalized to LF with a `.gitattributes` for consistent checkouts.
+
 ## [0.1.50] - 2026-11-20
 
 ### Added (expansion pins)
@@ -95,7 +172,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `activeFile()` accessor and `tests/TwoInstances` sketch.
+- `activeFile()` accessor and `examples/TwoInstances` sketch.
 
 ## [0.1.46] - 2026-11-19
 

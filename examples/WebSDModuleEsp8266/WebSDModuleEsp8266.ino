@@ -1,25 +1,23 @@
-// WebSDModuleEsp8266.ino — ESP01-S Wi-Fi WebServer slim web test for I²C microSD Expansion module.
-// ESP8266 DRAM (80KB) cannot hold the ESP32 Explorer 16 KB HTML page
-// (ld: .bss outside dram0). This twin streams HTML in 512 B chunks and
-// keeps only the metric routes + minimal browser UI: /api/* JSON,
-// /upload, /download. Pins: SDA GPIO0 / SCL GPIO2 (sketch owns Wire).
+// WebSDModuleEsp8266.ino — the file explorer on an ESP01-S (ESP8266).
+// The ESP8266 has much less DRAM than an ESP32, so this version streams the
+// page in 512-byte chunks instead of holding the whole HTML page in RAM and
+// keeps a compact browser UI plus the JSON routes: /api/*, /upload,
+// /download. Pins: SDA GPIO0 / SCL GPIO2 (the sketch owns Wire).
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <Wire.h>
 #include <I2C_microSD_Expansion.h>
 
 #define MICROSDEXP_ADDR 0x6E
-#define SSID_TEXT "Cybus Industries Network"
-#define PASS_TEXT "CyB3Rm3n"
+#define SSID_TEXT "YOUR_WIFI_SSID"
+#define PASS_TEXT "YOUR_WIFI_PASSWORD"
 #define MAX_PATH 260
 #define MAX_ENTRIES 32
 #define IO_BUFSZ 128
-// Bus ceiling = lowest max among devices on the bus. Sole-device absolute
-// stability for ESP8266 (web path) is 400 kHz Fm: raw I2C tolerates 1 MHz
-// Fm+ at 160 MHz CPU (PASS D660AF09), but multipart web upload at 1 MHz
-// corrupted the stored file while 400 kHz was byte-identical. Bulk upload
-// therefore runs at 400 kHz; idle/other ops stay at 1 MHz (also clamped
-// to 400 kHz at 80 MHz CPU). Any added device caps the bus at its own max.
+// The bus runs at the slowest device's maximum: 400 kHz here. Short commands
+// are fine at 1 MHz, but large multipart uploads are marginal at that speed
+// on this chip, so bulk transfer uses 400 kHz and idle commands 1 MHz. If you
+// add another device, lower these to its maximum.
 #define I2C_IDLE_HZ 1000000
 #define I2C_UPLOAD_HZ 400000
 
@@ -34,9 +32,9 @@ static DirEntry g_entries[MAX_ENTRIES];
 // --- Output escaping -------------------------------------------------------
 // Filenames and DIR arguments come from the card or the request. Never place
 // them in HTML, attributes, JS literals or JSON without encoding first.
-static void htmlEscape(const char *src, char *dst, size_t cap) {
+static const char *htmlEscape(const char *src, char *dst, size_t cap) {
   size_t o = 0;
-  if (cap == 0) return;
+  if (cap == 0) return dst;
   for (const char *p = src; *p && o + 6 < cap; ++p) {
     switch (*p) {
       case '&': memcpy(dst + o, "&amp;", 5); o += 5; break;
@@ -48,13 +46,14 @@ static void htmlEscape(const char *src, char *dst, size_t cap) {
     }
   }
   dst[o] = '\0';
+  return dst;
 }
 
 // Percent-encode for href/query components and JavaScript string literals.
-static void urlEncode(const char *src, char *dst, size_t cap) {
+static const char *urlEncode(const char *src, char *dst, size_t cap) {
   static const char hex[] = "0123456789ABCDEF";
   size_t o = 0;
-  if (cap == 0) return;
+  if (cap == 0) return dst;
   for (const char *p = src; *p && o + 3 < cap; ++p) {
     unsigned char c = (unsigned char)*p;
     if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -68,11 +67,12 @@ static void urlEncode(const char *src, char *dst, size_t cap) {
     }
   }
   dst[o] = '\0';
+  return dst;
 }
 
-static void jsonEscape(const char *src, char *dst, size_t cap) {
+static const char *jsonEscape(const char *src, char *dst, size_t cap) {
   size_t o = 0;
-  if (cap == 0) return;
+  if (cap == 0) return dst;
   for (const char *p = src; *p && o + 6 < cap; ++p) {
     unsigned char c = (unsigned char)*p;
     switch (c) {
@@ -88,6 +88,7 @@ static void jsonEscape(const char *src, char *dst, size_t cap) {
     }
   }
   dst[o] = '\0';
+  return dst;
 }
 
 // Distinct slots so several values can be escaped in one snprintf call.
@@ -170,7 +171,10 @@ static void serveFile(const char *path, bool download) {
 }
 
 static void handleRoot() {
-  char v[24]; g_microSDexp.version(v, sizeof(v));
+  // version() returns the whole 3-line banner; show only its first line.
+  char v[96];
+  if (g_microSDexp.version(v, sizeof(v)) == 0) v[0] = '\0';
+  for (char *p = v; *p; ++p) { if (*p == '\n' || *p == '\r') { *p = '\0'; break; } }
   g_server.setContentLength((size_t)-1);
   g_server.send(200, "text/html", "");
   g_server.sendContent("<!DOCTYPE html><html><head><title>module Esp8266</title></head><body>");
@@ -252,7 +256,7 @@ static void handleUploadPiece() {
     // wins bus rule); restored in handleUploadPost.
     g_microSDexp.begin(MICROSDEXP_ADDR, I2C_UPLOAD_HZ);
     char dest[MAX_PATH]; if (g_server.hasArg("dest")) copyArg("dest",dest,sizeof(dest)); else { dest[0]='/'; dest[1]='\0'; }
-    (void)dest; // root only in this twin; dest respected by list form via hidden but startup uses /
+    (void)dest; // root only in this version; the list form passes dest, startup uses /
     char base[MAX_PATH]; baseOf(up.filename.c_str(), base, sizeof(base));
     if (base[0]=='\0') { base[0]='u'; base[1]='.'; base[2]='b'; base[3]='i'; base[4]='n'; base[5]='\0'; }
     static char target[MAX_PATH]; joinPath(dest, base, target, sizeof(target));
@@ -273,7 +277,14 @@ static void handleDownload() { static char path[MAX_PATH]; if (g_server.hasArg("
 static void handleNotFound() { static char uri[MAX_PATH]; copyUri(uri,sizeof(uri)); if (g_microSDexp.exists(uri)) { serveFile(uri,false); return; } char row[512]; snprintf(row,sizeof(row),"Not found: %s\nMethod: %s\nArgs: %d",H1(uri),g_server.method()==HTTP_GET?"GET":"POST",(int)g_server.args()); g_server.send(404,"text/html",row); }
 
 static void handleApiStatus() { StatusFrame st; if (!g_microSDexp.readStatus(st)) { g_server.send(503,"application/json","{\"error\":\"no-module\"}"); return; } static char b[256]; snprintf(b,sizeof(b),"{\"rev\":%u,\"state\":%u,\"opDone\":%u,\"error\":%u,\"rxFree\":%u,\"txAvail\":%u,\"result\":%lu}",(unsigned)st.rev,(unsigned)st.state,(unsigned)st.opDone,(unsigned)st.error,(unsigned)st.rxFree,(unsigned)st.txAvail,(unsigned long)st.result); g_server.send(200,"application/json",b); }
-static void handleApiVersion() { char v[24]; if (g_microSDexp.version(v,sizeof(v))==0) { g_server.send(500,"application/json","{\"error\":\"no-module\"}"); return; } char b[64]; snprintf(b,sizeof(b),"{\"version\":\"%s\"}",J1(v)); g_server.send(200,"application/json",b); }
+static void handleApiVersion() {
+  // version() returns the whole 3-line banner; expose only the first line in
+  // the version field so existing API clients see a single version token.
+  char v[96];
+  if (g_microSDexp.version(v,sizeof(v))==0) { g_server.send(500,"application/json","{\"error\":\"no-module\"}"); return; }
+  for (char *p=v; *p; ++p) { if (*p=='\n' || *p=='\r') { *p='\0'; break; } }
+  char b[128]; snprintf(b,sizeof(b),"{\"version\":\"%s\"}",J1(v)); g_server.send(200,"application/json",b);
+}
 static void handleApiInfo() { CardInfo ci; if (!g_microSDexp.cardInfo(&ci)) { g_server.send(500,"application/json","{\"error\":\"no-module\"}"); return; } uint64_t freeBytes=0; uint64_t totalBytes=(uint64_t)ci.sectorCount*512UL; if (ci.clusterCount!=0) freeBytes=(uint64_t)ci.freeClusters*totalBytes/(uint64_t)ci.clusterCount; char b[384]; snprintf(b,sizeof(b),"{\"mounted\":%u,\"fatType\":%u,\"cardType\":%u,\"sectorCount\":%lu,\"freeClusters\":%lu,\"clusterCount\":%lu,\"sckHz\":%lu,\"freeBytes\":%llu,\"totalBytes\":%llu}",(unsigned)ci.mounted,(unsigned)ci.fatType,(unsigned)ci.cardType,(unsigned long)ci.sectorCount,(unsigned long)ci.freeClusters,(unsigned long)ci.clusterCount,(unsigned long)ci.sckHz,(unsigned long long)freeBytes,(unsigned long long)totalBytes); g_server.send(200,"application/json",b); }
 static void handleApiTemp() { uint16_t k=g_microSDexp.temperatureK(); if (k==0xFFFF) { g_server.send(503,"application/json","{\"error\":\"no-temperature\"}"); return; } char b[64]; snprintf(b,sizeof(b),"{\"kelvin\":%u,\"celsius\":%d}",(unsigned)k,(int)k-273); g_server.send(200,"application/json",b); }
 static void handleApiSize() { char path[MAX_PATH]; copyArg("file",path,sizeof(path)); char b[384]; snprintf(b,sizeof(b),"{\"file\":\"%s\",\"size\":%lu,\"exists\":%d}",J1(path),(unsigned long)g_microSDexp.fileSize(path),g_microSDexp.exists(path)?1:0); g_server.send(200,"application/json",b); }
@@ -290,7 +301,7 @@ void setup() {
   if (WiFi.status()==WL_CONNECTED) { Serial.println(); Serial.print("WiFi connected IP: "); Serial.println(WiFi.localIP()); } else Serial.println("\nWiFi failed");
   Wire.begin(0, 2);
   if (!g_microSDexp.begin(MICROSDEXP_ADDR, I2C_IDLE_HZ)) Serial.println(F("microSD begin FAILED @0x6E"));
-  else { char v[24]; g_microSDexp.version(v,sizeof(v)); Serial.print("microSD version: "); Serial.println(v); }
+  else { char v[96]; if (g_microSDexp.version(v,sizeof(v)) != 0) { for (char *p=v; *p; ++p) { if (*p=='\n' || *p=='\r') { *p='\0'; break; } } Serial.print("microSD version: "); Serial.println(v); } }
   g_server.on("/", handleRoot);
   g_server.on("/listSDCard", handleList);
   g_server.on("/upload", HTTP_POST, handleUploadPost, handleUploadPiece);

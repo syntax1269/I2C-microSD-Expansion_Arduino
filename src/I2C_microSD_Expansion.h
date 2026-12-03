@@ -2,9 +2,11 @@
 #define I2C_MICROSD_EXPANSION_H
 // I2C_microSD_Expansion.h — public header for the I²C microSD Expansion
 // Arduino host library. Zero heap, fixed buffers, no String, no Serial.
-// One open file at a time by design. Not reentrant or interrupt-safe: use one
-// instance from one call site; the single file handle and shared staging
-// buffer are not protected against nested calls.
+// One open file per module at a time, by design. Each instance owns its file
+// handle and I/O buffer by default (I2CMICROSD_GLOBAL_STATE=1 restores the
+// legacy shared state for one instance, smallest RAM). Modules share the
+// physical Wire bus and its clock. Not reentrant, interrupt-safe or
+// thread-safe: call from one context and do not call from an ISR.
 #include <Arduino.h>
 #include "protocol.h"
 #include "I2C_microSD_Expansion_Config.h"
@@ -29,8 +31,40 @@ typedef enum {
   MICROSDEXP_INVALID,         // Invalid argument (bad path, etc.)
   MICROSDEXP_OVERFLOW,        // module RX buffers full
   MICROSDEXP_TIMEOUT,         // Operation timed out
-  MICROSDEXP_NO_CARD          // No card inserted
+  MICROSDEXP_NO_CARD,         // No card inserted
+  MICROSDEXP_UNSUPPORTED      // Module does not implement the command (older firmware)
 } MicroSDExpError;
+
+// ---- Capability discovery ------------------------------------------------
+// Fields are PARSED from frame bytes 0..29 (not overlaid on the wire buffer),
+// so no packing attributes are required. Bytes 30..31 hold the frame CRC16.
+struct Capabilities {
+  uint8_t  rev, fwMajor, fwMinor, fwPatch;
+  uint32_t featuresA, featuresB;
+  uint16_t maxPath, rxBlockBytes, txBlockBytes;
+  uint8_t  expansionPinCount, cardDetectPresent, maxOpenFiles;
+  uint8_t  currentStorageMode;  // 0 = file mode, 1 = raw block mode
+  uint8_t  maxFileName;         // per-component limit for VFS statvfs.f_namemax
+};
+
+// Bitmap A (wire commands). Reserved bits read 0 and must be ignored.
+enum : uint32_t {
+  MICROSDEXP_CAP_RENAME          = (1UL << 0),
+  MICROSDEXP_CAP_ATOMIC_REPLACE  = (1UL << 1),
+  MICROSDEXP_CAP_SEEK            = (1UL << 2),
+  MICROSDEXP_CAP_TELL            = (1UL << 3),
+  MICROSDEXP_CAP_CRC16           = (1UL << 4),
+  MICROSDEXP_CAP_CRC32           = (1UL << 25),
+  MICROSDEXP_CAP_COPY_PROGRESS   = (1UL << 27)
+};
+// Bitmap B (algorithms / modes / features, not commands). The 1<<16 offset
+// tells supports() to test bitmap B instead of bitmap A.
+enum : uint32_t {
+  MICROSDEXP_CAPB_PKT_CRC16      = (1UL << 16),
+  MICROSDEXP_CAPB_FILE_CRC32     = (1UL << 17),
+  MICROSDEXP_CAPB_TWO_OPEN_FILES = (1UL << 23),
+  MICROSDEXP_CAPB_EXFAT          = (1UL << 24)
+};
 
 // File handle returned by openFile(). One active file per I2CmicroSD instance.
 // Declared before the host class so it can be held as a per-instance member.
@@ -75,13 +109,31 @@ typedef enum {
 // instance owns its file handle and I/O buffer, so multiple modules can be
 // driven independently. Define I2CMICROSD_GLOBAL_STATE=1 for the legacy single
 // shared handle/buffer (smallest RAM, single-instance builds only).
+//
+// The I2C clock belongs to the controller (Wire), not to a module: one
+// setClock() changes the timing of every device on the bus. Configure the bus
+// once with configureBus(), then begin() each module. All instances read the
+// same bus rate for timeout scaling.
 class I2CmicroSD {
  public:
   I2CmicroSD();
 
-  // Probe the module at the given I2C address and clock speed.
-  // Returns true when the module answers STATUS.
-  bool begin(uint8_t address = I2CMICROSD_DEFAULT_ADDRESS, uint32_t clockHz = 400000);
+  // ---- Bus configuration (shared by every instance) ----
+  // Set the I2C clock for the whole bus and remember it for timeout scaling.
+  // Call once when more than one device shares the bus, or let the first
+  // begin() apply the 400 kHz default. Safe before Wire.begin(): begin()
+  // re-applies the stored rate once the bus is up.
+  static void configureBus(uint32_t clockHz);
+  // Clock last configured through this library (0 = never configured).
+  static uint32_t busClockHz();
+
+  // Probe the module at the given I2C address. Keeps the bus clock already
+  // set by configureBus(), or applies 400 kHz when none has been configured
+  // yet. Returns true when the module answers STATUS.
+  bool begin(uint8_t address = I2CMICROSD_DEFAULT_ADDRESS);
+  // Probe AND set the shared bus clock to clockHz. Every device on the bus is
+  // affected; use configureBus() + begin(address) for multiple modules.
+  bool begin(uint8_t address, uint32_t clockHz);
   uint8_t address() const;  // address actually bound by begin() (incl. fallback)
   void setPollInterval(uint16_t ms);
   // Bytes requested per READ drain, clamped to 1..I2CMICROSD_READ_CHUNK_MAX.
@@ -99,6 +151,10 @@ class I2CmicroSD {
   // does not expose. Call only when you know the bus is stuck.
   void recoverBus();
   bool readStatus(StatusFrame &out);
+  // Capability frame. Cached by begin(); a NACK from older firmware is
+  // non-fatal and reports MICROSDEXP_UNSUPPORTED (not INVALID).
+  bool capabilities(Capabilities *out);
+  bool supports(uint32_t featureBit) const;
   // Raw card-detect query used only to classify a failed command; does not
   // touch _lastError (so it cannot recurse through sendCmd()). Declared in
   // every build because sendCmd() calls it even in minimal/Tiny builds.
@@ -112,11 +168,22 @@ class I2CmicroSD {
   // ---- Async file core ----
   bool openWrite(const char *path);   // create/truncate and open for write
   bool openRead(const char *path);    // open for read
-  bool openAppend(const char *path);  // open for append (atomic per chunk)
+  // Append mode commits each 64 B chunk as its own operation; a multi-chunk
+  // call is not transactional and can leave a committed prefix on failure.
+  bool openAppend(const char *path);
   size_t write(const uint8_t *buf, size_t len);
   size_t read(uint8_t *buf, size_t len);
   bool sync();                        // wait until all writes are committed to card
   bool close();                       // close the open file
+
+  // One-shot helpers: open, write, commit and close in a single call. The
+  // text forms take a NUL-terminated string (no length argument needed).
+  // Streaming stays available through openWrite/openAppend/write/read/close.
+  bool writeText(const char *path, const char *text);   // create/truncate
+  bool writeFile(const char *path, const uint8_t *data, size_t len);
+  bool appendText(const char *path, const char *text);  // whole row if it fits one chunk
+  // Appends in 64 B chunks; returns false on failure, possibly after a prefix.
+  bool appendFile(const char *path, const uint8_t *data, size_t len);
 
   // ---- Directory and query operations ----
 #ifndef I2CSDMODULE_MINIMAL
@@ -141,7 +208,7 @@ class I2CmicroSD {
   uint8_t listDir(const char *path, DirEntry *out, uint8_t outCap);
   // CMD_VERSION identification banner: a NUL-terminated 3-line
   // answer with NO clock, e.g.
-  //   "v1.0.0\nI2C microSD Expansion\n"
+  //   "v<version>\nI2C microSD Expansion\n"
   //   "Copyright (C) 2026 syntax1269@gmail.com\n"
   // version() is kept for source compatibility but now returns the WHOLE
   // banner (not a dotted token) and its length. Returns 0 with INVALID when
@@ -211,6 +278,10 @@ class I2CmicroSD {
   // Expansion-pin control (digital out / PWM on the module's spare pins).
   bool setPinMode(uint8_t pin, uint8_t mode);
   bool writePin(uint8_t pin, uint8_t value);
+  // PWM output: put the pin in MICROSDEXP_PIN_MODE_PWM_OUTPUT first, then send
+  // duty 0..255 as the raw Control byte (0 = off, 255 = full). PA0 has no PWM.
+  // On PB3 this is a threshold output, not true timer PWM (see the wiki).
+  bool pwmWrite(uint8_t pin, uint8_t duty);
 
   // Persist the current expansion-pin modes + I2C address to the module's
   // EEPROM. Pin modes take effect immediately via setPinMode() (in RAM only);
@@ -251,6 +322,9 @@ class I2CmicroSD {
 #endif
 
  private:
+  bool readCapabilitiesRaw(Capabilities *out);
+  Capabilities _caps;
+  bool _capsOk;
   bool readOpDone(uint8_t &opDone);
 #if !I2CMICROSD_NO_ASYNC
   // Clear an abandoned op plus the optimistic file state set at submit time.
@@ -262,7 +336,7 @@ class I2CmicroSD {
   // Mutating housekeeping commands must not disturb an open file or an op.
   bool housekeepingAllowed();
   uint8_t  _addr;
-  uint32_t _sclHz;
+  static uint32_t _busHz;  // shared controller clock, 0 = not configured yet
   uint16_t _pollMs;
   uint16_t _flowPollMs;
   size_t   _readChunk;

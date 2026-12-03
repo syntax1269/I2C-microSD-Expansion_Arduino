@@ -1,5 +1,5 @@
-// WebSDModuleAsync.ino — ESP32 AsyncWebServer twin of WebSDModule.
-// Same I²C microSD Expansion demo (protocol revision 2),
+// WebSDModuleAsync.ino — the same file explorer built on AsyncWebServer.
+// A second, non-blocking take on the WebSDModule demo:
 // same GUI/endpoints, but on ESPAsyncWebServer + AsyncTCP instead of the
 // synchronous Arduino WebServer. Two examples, two HTTP stacks — same
 // module library underneath.
@@ -503,7 +503,7 @@ static void handleRoot(AsyncWebServerRequest *req) {
                    "<pre>// microSDexp.mkdir(\"/DATA\");  microSDexp.rmdir(\"/DATA\");</pre></div>"
                    "<div class=card style='box-shadow:none'><h3>Version</h3><p class=muted>0x0F read</p>"
                    "<p><a href='/api/version'>open /api/version</a></p>"
-                   "<pre>// char v[24]; microSDexp.version(v, 24);</pre></div>"
+                   "<pre>// char v[96]; microSDexp.version(v, sizeof(v));</pre></div>"
                    "</div>"
                    "<p class=muted>Try-it (curl):<br><code>curl 'http://&lt;ip&gt;/api/status'</code> · "
                    "<code>curl 'http://&lt;ip&gt;/api/info'</code></p>"
@@ -512,7 +512,7 @@ static void handleRoot(AsyncWebServerRequest *req) {
                    "<h3>listDir</h3>%s<h3>write/append</h3>%s<h3>queries</h3>%s<h3>directories</h3>%s"
                    "<h3>curl</h3><pre>curl -F file=@test.txt http://&lt;ip&gt;/upload\ncurl -o test.txt 'http://&lt;ip&gt;/download?file=/test.txt'\n"
                    "curl 'http://&lt;ip&gt;/listSDCard?DIR=/'</pre></div>"
-                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I²C microSD Expansion · protocol rev 2 · ESPAsyncWebServer demo (twin of WebSDModule)</footer>"
+                   "</main><footer style='padding:16px;text-align:center;color:#64748b'>I²C microSD Expansion · file storage over 2 wires</footer>"
                    "<div id=toast class=toast></div><script>"
                    "function showPanel(id,btn){for(const p of ['files','actions','code']){"
                    "document.getElementById('panel-'+p).style.display=(p===id?'block':'none');}"
@@ -746,7 +746,7 @@ static void onUpload(AsyncWebServerRequest *req, String filename, size_t index,
   }
   if (index == 0) {
     char dest[MAX_PATH];
-    // dest rides as a query param (?dest=...) in the Async twin, because
+    // dest rides as a query param (?dest=...) in this asynchronous version, because
     // multipart fields after the file part are not parsed until the
     // upload finishes. Backward-compat: fall back to the POST field.
     if (req->hasParam("dest")) copyArg(req, "dest", dest, sizeof(dest));
@@ -855,12 +855,17 @@ static void handleApiStatus(AsyncWebServerRequest *req) {
 }
 
 static void handleApiVersion(AsyncWebServerRequest *req) {
-  char v[24];
+  // version() returns the whole 3-line banner; expose only its first line
+  // ("v<version>") in the version field for existing API clients.
+  char v[96];
   if (g_microSDexp.version(v, sizeof(v)) == 0) {
     req->send(500, "application/json", "{\"error\":\"no-module\"}");
     return;
   }
-  char b[64];
+  for (char *p = v; *p; ++p) {
+    if (*p == '\n' || *p == '\r') { *p = '\0'; break; }
+  }
+  char b[128];
   snprintf(b, sizeof(b), "{\"version\":\"%s\"}", J1(v));
   req->send(200, "application/json", String(b));
 }
@@ -974,10 +979,14 @@ void setup() {
   if (!g_microSDexp.begin(MICROSDEXP_ADDR, 1000000)) {
     Serial.println(F("microSD begin FAILED @0x6E"));
   } else {
-    char v[24];
-    g_microSDexp.version(v, sizeof(v));
-    Serial.print("microSD version: ");
-    Serial.println(v);
+    char v[96];
+    if (g_microSDexp.version(v, sizeof(v)) != 0) {
+      for (char *p = v; *p; ++p) {
+        if (*p == '\n' || *p == '\r') { *p = '\0'; break; }
+      }
+      Serial.print("microSD version: ");
+      Serial.println(v);
+    }
   }
   g_server.on("/", HTTP_GET, handleRoot);
   g_server.on("/listSDCard", HTTP_GET, handleList);

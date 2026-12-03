@@ -1,17 +1,34 @@
-// SensorRingLogger.ino — high-frequency logging with a local SRAM ring buffer.
-//
-// A 500 Hz producer keeps sampling into a small ring in MCU SRAM while the
-// consumer drains it with writeNow() / committedBytes() as fast as the module
-// will take it. writeNow() returns 0 while the module's RX buffers are full
-// (e.g. during a flash-page erase); the samples simply wait in the ring, so
-// no SD-card stall ever delays the sampling loop.
-//
-// The ring is 512 bytes by default (128 samples of 4 bytes = 256 ms of slack).
-// On an ATmega328P define RING_BYTES=128 before including this sketch to save
-// RAM. The sketch never allocates and never blocks on I/O.
-//
-// Requires the non-blocking API (default; do NOT build with
-// -DI2CMICROSD_NO_ASYNC=1). Full build: no Tiny/minimal-specific calls.
+/* ============================================================================
+   SensorRingLogger — log at 500 Hz without ever blocking on the card
+   ============================================================================
+
+   WHAT YOU WILL LEARN
+     * a producer/consumer ring buffer in SRAM,
+     * writeNow() as back-pressure instead of a stall,
+     * committedBytes() to know when the data is really on the card.
+
+   WHAT YOU NEED
+     * the module, a FAT card and 2-wire I2C wiring,
+     * a serial console at 115200 baud,
+     * the non-blocking API (on by default in the full build).
+
+   WHAT YOU WILL SEE
+       SensorRingLogger: sampling at 500 Hz for 10 s
+       SensorRingLogger: sampling stopped, draining ring
+       SensorRingLogger: DONE produced=5000 dropped=0 pushed=20000
+
+   WHY THE RING
+     A card can pause for tens of milliseconds while it erases a flash page.
+     If your sampling loop wrote straight to the module, that pause would
+     become lost samples. The ring absorbs it: the producer keeps sampling at
+     a steady rate and the consumer pushes whatever the module accepts on
+     each pass. Zero means "busy, try again" - never an error.
+
+   SIZING
+     The ring is 512 bytes by default (128 samples of 4 bytes = 256 ms of
+     slack). On a board with 2 KB of SRAM define RING_BYTES=128 to halve it.
+     Nothing here allocates and nothing here waits on I/O.
+   ========================================================================= */
 
 #include <Wire.h>
 #include <string.h>
@@ -97,7 +114,7 @@ void setup() {
   opened = true;
   baseline = microSDexp.committedBytes();
   startMs = sampleMs = millis();
-  Serial.println(F("SensorRingLogger: sampling at 500 Hz for 10 s"));
+  Serial.println(F("SensorRingLogger: sampling at 500 Hz for 10 s, logging to SENSOR.CSV"));
 }
 
 void loop() {
