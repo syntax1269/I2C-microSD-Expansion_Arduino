@@ -127,6 +127,7 @@ read; "W" means it is followed by a payload write.
 | `0x1C` | `PIN_STATE_READ` | R | Mask: PA5 = bit 0, PB2 = bit 1, PB3 = bit 2, PA4 = bit 3, PA0 = bit 4, PA1 = bit 5 |
 | `0x1E` | `PIN_MODE_READ` | R | 6 bytes: PA5, PB2, PB3, PA0, PA1, PA4; mode 0..4, `0xFF` = absent (see §7) |
 | `0x1F` | `VOLUME_NAME` | R | 16-byte NUL-terminated FAT volume label (see §7) |
+| `0x45` | `CAPABILITIES` | R | 32-byte capability frame, CRC-16 in the last two bytes (see §7) |
 
 ### Expansion pins
 
@@ -320,6 +321,82 @@ frame.
 `20000000`. The clock used to be the first line of the banner; it now has its
 own command. This is the measured CPU frequency, not the calendar RTC.
 
+### CAPABILITIES (`0x45`)
+
+`R addr [0x45] -> 32 bytes` describes what the firmware implements, so a host can
+reject an unsupported operation locally instead of waiting for a NACK. Firmware
+that predates this command answers with a NACK: assume the baseline legacy
+commands and no optional features.
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 1 | `rev` | protocol revision, `2` |
+| 1 | 1 | `fw_major` | firmware major version |
+| 2 | 1 | `fw_minor` | firmware minor version |
+| 3 | 1 | `fw_patch` | firmware patch version |
+| 4 | 4 | `features_a` | bitmap A, little-endian (commands) |
+| 8 | 4 | `features_b` | bitmap B, little-endian (algorithms and modes) |
+| 12 | 2 | `max_path` | longest path in bytes, not counting the NUL |
+| 14 | 2 | `max_rx_block` | largest write block accepted in one command |
+| 16 | 2 | `max_tx_block` | largest single read block |
+| 18 | 1 | `expansion_pin_count` | pins this board breaks out |
+| 19 | 1 | `card_detect_present` | `0` or `1` |
+| 20 | 1 | `max_open_files` | files that may be open at once |
+| 21 | 1 | `storage_mode` | `0` = file mode, `1` = raw block mode |
+| 22 | 1 | `max_name_bytes` | per-component name limit |
+| 23 | 7 | reserved | zero |
+| 30 | 2 | `crc16` | CRC-16/CCITT-FALSE over bytes 0..29, little-endian |
+
+A frame whose `rev` is not 2, whose CRC does not match, whose `storage_mode` is
+outside 0..1, or whose `max_name_bytes` is 0 is invalid: discard it and treat the
+module as a baseline one rather than trusting any field.
+
+Bitmap A, the commands the firmware implements:
+
+| Bit | Feature |
+|---|---|
+| 0 | `RENAME` |
+| 1 | `ATOMIC_REPLACE` |
+| 2 | `SEEK` |
+| 3 | `TELL` |
+| 4 | `CRC16` |
+| 24 | `CARD_PRESENT` |
+| 25 | `CRC32` |
+| 27 | `COPY_PROGRESS` |
+
+Bitmap B, algorithms, modes and features that are not commands:
+
+| Bit | Feature |
+|---|---|
+| 16 | packet CRC-16 |
+| 17 | file CRC-32 |
+| 22 | `UTF8_NAMES` — paths may carry non-ASCII UTF-8 bytes |
+| 23 | two open files |
+| 24 | exFAT |
+| 26 | `NEO_LOOP` — bit-bang NeoPixel loop profile (`0x2B`–`0x2E`, profile `0x03`) |
+
+`NEO_LOOP` moved from bit 22 to bit 26 in firmware v18.12.81 and v19.9.2: bit 22 is `UTF8_NAMES` here and in every host header, and no bit
+carries two meanings. A frame from v18.12.80 or older reports `NEO_LOOP` on
+bit 22, where this table puts `UTF8_NAMES` — a known firmware defect (N-002),
+not a host bug. Bit numbers are positions in the 32-bit feature word, which is
+what the header constants use: bitmap B starts at 16.
+
+Reserved bits read `0` and must be ignored, so a host that tests only the bits it
+knows keeps working against newer firmware. A reserved bit can still arrive
+set (v18.12.80 set bit 22), so never infer "unsupported" from a bit you do not
+understand.
+
+`UTF8_NAMES` (bitmap B bit 22) reports whether the module's FAT layer accepts
+non-ASCII bytes as UTF-8. No firmware sets it: v18.12.81 and v19.9.2 clear it (frames up to v18.12.80 set it without implementing the
+path), and while it is clear a path containing a byte ≥ 0x80 fails `OPEN`
+with `ERR_OPEN`. Test the bit rather than infer the capability from the
+module model: the module firmware is the intended carrier for this change.
+
+**Identification versus features.** For the firmware version the `VERSION`
+banner is authoritative; the frame's `fw_major`/`fw_minor`/`fw_patch` bytes come
+from the same build macros but were hand-maintained before v18.12.81 / v19.9.2 (v18.12.80 reported `18.12.61`). For what the module can do, this
+frame is authoritative.
+
 ### PIN_MODE_READ (`0x1E`)
 
 `R addr [0x1E] -> 6 bytes`, one byte per pin in this exact order:
@@ -359,9 +436,70 @@ valid and do not lose data. (The spec calls ≤100 kHz "Sm", never "Low-Speed".)
 
 ## 9. Paths
 
-Paths are passed to the module's filesystem layer: case-insensitive 8.3 comparison,
-`/` separator, `DIR/FILE` and `/DIR` treated equivalently, a trailing `/` means
-a directory, and long filenames up to 259 characters. Validate path length in
-the host before sending; overlong paths are rejected before any I²C traffic.
+A path is a NUL-terminated byte string handed to the module's filesystem layer.
+The host library checks length and syntax; the module owns name matching,
+directory traversal and FAT bookkeeping. Hosts send the bytes they were given:
+no case folding, no separator rewriting, no short-name generation.
+
+### 9.1 Syntax
+
+| Rule | Behaviour |
+|---|---|
+| Separator | `/` only. A backslash is an ordinary filename character, never a separator. |
+| Root | Implicit, and a leading `/` is optional: `DIR/FILE` and `/DIR/FILE` address the same entry. |
+| Directory marker | A trailing `/` means directory: `LOGS` and `LOGS/` address the same directory. |
+| Length | At most the module's reported `max_path` — 259 bytes on current firmware — not counting the NUL. Hosts reject an overlong path before any I²C traffic. |
+| Encoding | Hosts pass bytes through untouched and never transliterate or normalise. The module's FAT layer is byte-ASCII: with `UTF8_NAMES` (bitmap B bit 22) clear — every v18 firmware — a path containing a byte ≥ 0x80 fails `OPEN` with `ERR_OPEN`. Firmware that sets the bit accepts well-formed UTF-8; malformed byte sequences stay refused either way. |
+| Empty path | Rejected by the host (`OPEN`/`INVALID`) without bus traffic. |
+| Dot segments | `.` and `..` are not resolved by the host and are not part of the contract; build paths from the card root. |
+
+### 9.2 Two names per entry
+
+FAT gives every entry an 8.3 short name, and an entry whose name does not fit 8.3
+gets a long name as well. A file created through the module therefore has:
+
+| Name | Who chooses it | Example | Comparison |
+|---|---|---|---|
+| Long name (LFN) | you, in the path of the creating operation | `sensor-2026-12-04.csv` | matched as stored; spell it exactly, case included |
+| Short name (SFN) | the filesystem | `SENSOR~1.CSV` | 8.3 comparison, case-insensitive |
+
+The short name is generated, never chosen: the base is cut to six characters,
+characters 8.3 rejects are dropped, letters are uppercased, a `~N` counter is
+appended (starting at `1`, incrementing while the name is taken in that
+directory), and the extension is the first three characters after the last dot.
+Both names address the same entry, which is how an 8.3-only client — for example
+the Arduino `Tinyi2cStorage` build — reaches a long-named file.
+
+Because it is derived, an alias is not stable: renaming or deleting a file frees
+a number that the next file created in that directory can claim. Never cache an
+alias, write it into a config file, or rely on it across power cycles.
+
+A listed name is only as good as the module's name handling. While `UTF8_NAMES`
+(bitmap B bit 22) is clear — every v18 firmware — `LIST_DIR` renders a character
+at or above 0x80 as `?`, so a name read back from a listing is not always a name
+that can be opened. Build paths from names the module itself created, or from
+ASCII you chose.
+
+### 9.3 Case
+
+- **8.3 names compare case-insensitively.** `HELLO.TXT`, `hello.txt` and
+  `Hello.Txt` all reach the same entry.
+- **Long names are matched as stored.** Spell them exactly as they were created,
+  and prefer the spelling returned by `LIST_DIR` over one built by hand.
+- **Non-ASCII names compare byte for byte.** Treat them as case-sensitive, and
+  keep one Unicode normal form: composed and decomposed `é` are different names.
+- **Hosts never fold case.** A port that uppercases or lowercases a path before
+  sending it makes the same call behave differently in different languages,
+  which is the one thing the shared protocol exists to prevent.
+
+### 9.4 What each side owns
+
+| Concern | Host library | Module |
+|---|---|---|
+| Length and syntax | checks before I²C, rejects locally | reports `OPEN` for a path it cannot use |
+| Case folding | never | 8.3 comparison only |
+| Short-name generation | never | FAT layer, on create |
+| Directory traversal | never — `/` is opaque to the host | yes |
+| Listing names | may truncate to its buffer (64 B on Arduino) | returns the stored name |
 
 

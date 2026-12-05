@@ -411,10 +411,22 @@ bool I2CmicroSD::capabilities(Capabilities *out) {
   return true;
 }
 
+// Legacy helper. The mask decides the bitmap: below 1<<16 it is bitmap A, at or
+// above it is bitmap B with a 1<<16 offset. That is why bitmap A bits 16..31
+// cannot be asked here - their values ARE bitmap B's 8..11 - and why they have
+// supportsA() and a type of their own.
 bool I2CmicroSD::supports(uint32_t featureBit) const {
   return _capsOk && ((featureBit < 0x10000UL)
                      ? ((_caps.featuresA & featureBit) != 0)
                      : ((_caps.featuresB & (featureBit >> 16)) != 0));
+}
+
+bool I2CmicroSD::supportsA(CapABit bit) const {
+  return _capsOk && ((_caps.featuresA & static_cast<uint32_t>(bit)) != 0);
+}
+
+bool I2CmicroSD::supportsB(uint32_t bitMask) const {
+  return _capsOk && (bitMask < 0x10000UL) && ((_caps.featuresB & bitMask) != 0);
 }
 
 // Bounded pre-read of opDone. Every wait loop captures the completion
@@ -995,6 +1007,20 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
   if (!validPath(path) || !out || outCap == 0) {
     if (!path) _lastError = MICROSDEXP_INVALID;
     return 0;
+  }
+  // The module latches an error and clears it by consuming the next operation,
+  // throwing that operation's result away (N-003). A listing submitted straight
+  // after a failed open therefore returns nothing although the directory is
+  // fine, so report the refusal instead of a false empty directory. A throwaway
+  // listing would read better, but on the ATmega328P harness it can block for
+  // tens of seconds waiting for an operation the module already swallowed, so
+  // the caller retries once it has run any other successful operation.
+  {
+    StatusFrame stAck;
+    if (readStatus(stAck) && stAck.state == MICROSDEXP_ST_ERROR) {
+      _lastError = MICROSDEXP_OPEN_FAIL;
+      return 0;
+    }
   }
   uint8_t doneBefore = 0;
   if (!readOpDone(doneBefore)) return 0;
