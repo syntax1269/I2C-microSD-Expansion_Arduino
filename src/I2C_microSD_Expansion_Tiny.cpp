@@ -83,6 +83,7 @@ I2CmicroSD::I2CmicroSD()
       _lastError(MICROSDEXP_OK),
       _fileOpen(false),
       _appendMode(false),
+      _readMode(false),
       _readStarted(false),
       _wireBegun(false),
       _wireErrLast(0),
@@ -416,6 +417,7 @@ bool I2CmicroSD::housekeepingAllowed() {
 bool I2CmicroSD::openWrite(const char *path) {
   if (!validPath(path)) return false;
   _appendMode = false;
+  _readMode = false;
   for (uint8_t attempt = 0; attempt < 6; attempt++) {
     (void)barrierCloseFlush();
     uint8_t doneBefore = 0;
@@ -438,8 +440,9 @@ bool I2CmicroSD::openWrite(const char *path) {
     int opErr = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
     if (opErr == 0) {
       StatusFrame st;
-      (void)readStatus(st);
-      _baseWritten = st.result;
+      // A failed post-open STATUS leaves the frame unset; do not seed the
+      // commit baseline from stack bytes.
+      if (readStatus(st)) _baseWritten = st.result;
       _written = 0;
       _fileOpen = true;
       _readStarted = false;
@@ -456,6 +459,7 @@ bool I2CmicroSD::openWrite(const char *path) {
 bool I2CmicroSD::openRead(const char *path) {
   if (!validPath(path)) return false;
   _appendMode = false;
+  _readMode = true;
   for (uint8_t attempt = 0; attempt < 6; attempt++) {
     (void)barrierCloseFlush();
     uint8_t doneBefore = 0;
@@ -478,14 +482,19 @@ bool I2CmicroSD::openRead(const char *path) {
     int opErr = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
     if (opErr == 0) {
       if (sendCmd(MICROSDEXP_CMD_READ, nullptr, 0, true) != 0) {
+        // No stream was primed. Close the module's file and fail the open: a
+        // handle here would read as an empty file with no error.
+        (void)sendCmd(MICROSDEXP_CMD_CLOSE_FLUSH, nullptr, 0, true);
+        _fileOpen = false;
+        _readStarted = false;
         _lastError = MICROSDEXP_NO_FILE;
+        return false;
       }
       _readStarted = true;
       _fileOpen = true;
       _written = 0;
       StatusFrame st;
-      (void)readStatus(st);
-      _baseWritten = st.result;
+      if (readStatus(st)) _baseWritten = st.result;
       _lastError = MICROSDEXP_OK;
       return true;
     }
@@ -508,6 +517,7 @@ bool I2CmicroSD::openAppend(const char *path) {
   }
   _appendPath[i] = '\0';
   _appendMode = true;
+  _readMode = false;
   _fileOpen = true;
   _readStarted = false;
   _written = 0;
@@ -557,6 +567,10 @@ size_t I2CmicroSD::write(const uint8_t *buf, size_t len) {
     _lastError = MICROSDEXP_NO_FILE;
     return 0;
   }
+  if (_readMode) {
+    _lastError = MICROSDEXP_INVALID;  // read handle is write-only
+    return 0;
+  }
   size_t off = 0;
   while (off < len) {
     size_t chunk = (len - off) > I2CMICROSD_CHUNK_BYTES ? I2CMICROSD_CHUNK_BYTES : (len - off);
@@ -592,6 +606,7 @@ size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
     return 0;
   }
   size_t got = 0;
+  bool complete = false;
   for (uint16_t poll = 0; poll < I2CMICROSD_TINY_COMMIT_POLLS && got < len; poll++) {
     StatusFrame st;
     if (!readStatus(st)) continue;
@@ -612,7 +627,16 @@ size_t I2CmicroSD::read(uint8_t *buf, size_t len) {
       got += receiveBytes(buf + got, want);
       continue;
     }
-    if (st.state == MICROSDEXP_ST_COMPLETE) break;  // EOF
+    if (st.state == MICROSDEXP_ST_COMPLETE) {
+      complete = true;
+      break;  // EOF
+    }
+  }
+  if (!complete && got < len) {
+    // The poll budget ran out before the module said COMPLETE: this is a
+    // truncated read, not a short file. The bytes already copied stay valid.
+    _lastError = MICROSDEXP_TIMEOUT;
+    return got;
   }
   _lastError = MICROSDEXP_OK;
   return got;  // read length is the return value

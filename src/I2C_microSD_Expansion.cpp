@@ -789,7 +789,7 @@ uint16_t I2CmicroSD::adcPin(uint8_t pin) {
     _lastError = normalizeWire(err);
     return 0xFFFF;
   }
-  if (receiveBytes(_scratch, 3) < 2) {
+  if (receiveBytes(_scratch, 2) < 2) {
     _lastError = MICROSDEXP_INVALID;
     return 0xFFFF;
   }
@@ -1060,8 +1060,6 @@ uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap) {
             if (!overflow && count < outCap) {
               out[count].size = isDir ? 0 : szAcc;
               out[count].name[nameIdx < 64 ? nameIdx : 63] = '\0';
-              // Ensure NUL for short names:
-              if (nameIdx < 64) out[count].name[nameIdx] = '\0';
               count++;
             } else if (!overflow && count >= outCap) {
               // Stream has more entries than outCap: keep counting to end
@@ -1350,8 +1348,9 @@ bool I2CmicroSD::openWrite(const char *path) {
     int opErr = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
     if (opErr == 0) {
       StatusFrame st;
-      (void)readStatus(st);
-      _baseWritten = st.result;
+      // A failed post-open STATUS leaves the frame unset; do not seed the
+      // commit baseline from stack bytes.
+      if (readStatus(st)) _baseWritten = st.result;
       _written = 0;
       _fileOpen = true;
       _readStarted = false;
@@ -1397,12 +1396,19 @@ bool I2CmicroSD::openRead(const char *path) {
     int opErr = waitForOpComplete(doneBefore, I2CMICROSD_OP_TIMEOUT_MS);
     if (opErr == 0) {
       uint8_t rerr = sendCmd(MICROSDEXP_CMD_READ, nullptr, 0, true);
-      if (rerr != 0) _lastError = MICROSDEXP_NO_FILE;
+      if (rerr != 0) {
+        // No stream was primed. Close the module's file and fail the open: a
+        // handle here would read as an empty file with no error.
+        (void)sendCmd(MICROSDEXP_CMD_CLOSE_FLUSH, nullptr, 0, true);
+        _fileOpen = false;
+        _readStarted = false;
+        _lastError = MICROSDEXP_NO_FILE;
+        return false;
+      }
       _readStarted = true;
       _fileOpen = true;
       _written = 0;
-      (void)readStatus(before);
-      _baseWritten = before.result;
+      if (readStatus(before)) _baseWritten = before.result;
       _lastError = MICROSDEXP_OK;
       return true;
     }
@@ -1451,6 +1457,7 @@ size_t I2CmicroSD::write(const uint8_t *buf, size_t len) {
     _lastError = MICROSDEXP_NO_FILE;
     return 0;
   }
+  if (_readStarted) { _lastError = MICROSDEXP_INVALID; return 0; }  // read handle
   // Append mode: each ≤64 B chunk is one atomic legacy APPEND (0x04).
   if (_appendMode) {
     size_t off = 0;
@@ -1697,9 +1704,19 @@ extern "C" bool fileClose(MicroSDExpFile *f) {
 // Format a byte count like the module's diagnostics report: "X MiB / Y GiB".
 #if !defined(I2CSDMODULE_MINIMAL)
 static void diagPrintBytes (Print &out, uint64_t bytes) {
-  out.print(bytes / 1048576.0, 1);
+  // Integer math only: float printing is large on AVR. Round to the printed
+  // digit, as the float print did.
+  uint64_t mib10 = (bytes * 10ULL + 52429ULL) / 1048576ULL;
+  out.print((unsigned long)(mib10 / 10ULL));
+  out.print('.');
+  out.print((unsigned long)(mib10 % 10ULL));
   out.print(F(" MiB / "));
-  out.print(bytes / 1073741824.0, 2);
+  uint64_t gib100 = (bytes * 100ULL + 5368709ULL) / 1073741824ULL;
+  unsigned long frac = (unsigned long)(gib100 % 100ULL);
+  out.print((unsigned long)(gib100 / 100ULL));
+  out.print('.');
+  if (frac < 10UL) out.print('0');
+  out.print(frac);
   out.print(F(" GiB"));
 }
 
@@ -2031,6 +2048,7 @@ size_t I2CmicroSD::writeNow(const uint8_t *buf, size_t len) {
     _lastError = MICROSDEXP_NO_FILE;
     return 0;
   }
+  if (_readStarted) { _lastError = MICROSDEXP_INVALID; return 0; }  // read handle
   if (_appendMode) { _lastError = MICROSDEXP_INVALID; return 0; }
   if (len > I2CMICROSD_CHUNK_BYTES) len = I2CMICROSD_CHUNK_BYTES;
   StatusFrame st;
