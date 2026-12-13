@@ -4,6 +4,29 @@ All notable changes to the Arduino host library are documented here. The format
 is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.62] - 2026-12-13
+
+### Fixed
+
+- **`length()` now reports real byte counts.** `fileWrite()` and `fileRead()`
+  add the bytes they moved to the handle, and the count is 32-bit, so it does
+  not wrap inside a card-sized file. The accessor returned 0 before.
+- **A second `openFile()` no longer leaves a stale open handle.** One handle
+  per instance is rebound by the next successful open, so a pointer taken before
+  it names the new file and must be treated as invalid; `api.rst` and the C-API
+  block now say that instead of claiming the old handle reports `isOpen() ==
+  false`. A failed `openFile()` now marks the handle closed.
+
+## [0.1.61] - 2026-12-13
+
+### Fixed
+
+- **A rejected read prime no longer reports a successful async open.** When
+  `beginOpenRead()` completes and the `READ` that primes the stream is NACKed
+  (a bus glitch, or a module still restarting), `pollOp()` now reports
+  `IoError`: it sends `CLOSE_FLUSH`, clears the handle and keeps `NO_FILE`.
+  Before, it reported `Ok` for a handle whose stream was never started.
+
 ## [0.1.60] - 2026-12-13
 
 ### Changed

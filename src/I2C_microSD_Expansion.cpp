@@ -1671,7 +1671,13 @@ extern "C" MicroSDExpFile *openFile(I2CmicroSD *b, const char *path, const char 
   } else {
     return nullptr;
   }
-  if (!ok) return nullptr;
+  if (!ok) {
+    // A failed open leaves no file on this instance, so the handle is closed:
+    // a pointer taken earlier cannot report isOpen() for a file that is not
+    // there.
+    b->activeFile()->markClosed();
+    return nullptr;
+  }
   MicroSDExpFile *f = b->activeFile();
   f->bind(b, mCode);
   return f;
@@ -1682,6 +1688,7 @@ extern "C" size_t fileWrite(MicroSDExpFile *f, const uint8_t *buf, size_t len) {
   I2CmicroSD *dev = f->owner();
   size_t n = dev->write(buf, len);
   f->setError((n == len) ? 0 : (uint8_t)dev->lastError());
+  f->addLength((uint32_t)n);  // count accepted bytes, not the request
   return n;
 }
 
@@ -1690,6 +1697,7 @@ extern "C" size_t fileRead(MicroSDExpFile *f, uint8_t *buf, size_t len) {
   I2CmicroSD *dev = f->owner();
   size_t n = dev->read(buf, len);
   f->setError((uint8_t)dev->lastError());
+  f->addLength((uint32_t)n);  // count received bytes, not the request
   return n;
 }
 
@@ -2025,7 +2033,16 @@ MicroSDExpOpStatus I2CmicroSD::pollOp(const MicroSDExpOp &op) {
         break;
       case MICROSDEXP_OP_OPEN_READ:
         _baseWritten = st.result;
-        (void)sendCmd(MICROSDEXP_CMD_READ, nullptr, 0, true);  // start the stream
+        if (sendCmd(MICROSDEXP_CMD_READ, nullptr, 0, true) != 0) {
+          // A NACKed prime is not a primed stream. Release the module's one
+          // open file, drop the optimistic handle state and report IoError:
+          // never Ok for an open that did not finish.
+          (void)sendCmd(MICROSDEXP_CMD_CLOSE_FLUSH, nullptr, 0, true);
+          _fileOpen = false;
+          _readStarted = false;
+          _lastError = MICROSDEXP_NO_FILE;
+          return MicroSDExpOpStatus::IoError;
+        }
         _readStarted = true;
         break;
       case MICROSDEXP_OP_CLOSE:
