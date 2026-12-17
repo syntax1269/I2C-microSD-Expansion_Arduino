@@ -4,6 +4,54 @@ All notable changes to the Arduino host library are documented here. The format
 is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+
+## [0.1.64] - 2026-12-15
+
+### Added
+
+- **`FORMAT` mode `2` forces exFAT.** `format()` and `beginFormat()` accept
+  modes `0` (auto), `1` (force FAT) and `2` (force exFAT); other values are
+  rejected with `MICROSDEXP_INVALID` before any bus traffic. Auto selects
+  FAT16/FAT32 up to 32 GiB and exFAT above; mode 2 needs firmware with exFAT
+  support and a card of at least 512 MiB.
+- **Per-pin capability metadata.** `Capabilities` now exposes
+  `pinNameScheme` (byte 23) and `pinValidModes[6]` (bytes 24–29).
+  `pinName()` resolves the board labels (PB2/PB3 or PA6/PA7), and
+  `pinModeMask()` / `pinSupportsMode()` resolve the valid modes, including the
+  six-pin and three-pin fallback when older firmware leaves bytes 23–29 zero.
+  `setPinMode()`, `pwmWrite()` and `adcPin()` check the mask locally before
+  sending a command; `diagnostics()` prints the resolved pin names.
+
+### Fixed
+
+- **Pin-mode validation matches the hardware.** On the six-pin layout PA6 and
+  PA7 reject PWM mode `1`; PA0 rejects PWM and analog input; PA1 rejects analog
+  input. Unsupported pins and modes return `MICROSDEXP_INVALID` with no traffic.
+
+## [0.1.63] - 2026-12-14
+
+### Changed
+
+- **Streamed writes pace themselves from the module's drain time.**
+  `pushWriteBlock()` kept its retry wait in a local variable, so every 64 B
+  block restarted the ramp at 2 ms and paid several NACKs before it reached the
+  real drain time. The wait is now an instance value: seeded from the measured
+  drain time, +2 ms on a NACK, -1 ms on every accepted push, and never reset
+  per block. The `rxFree` gate is gone; a STATUS read every 16 pushes still
+  reports `ST_ERROR`. Reading STATUS on the first attempt of every block cost
+  0.3-0.6 ms of that block; it now runs once per 16 pushes. A 128 KiB stream
+  through `openWrite()`/`write()` reads 41-49 KB/s (was 35-42).
+
+### Added
+
+- `writePushes()` and `writeNacks()` report the WRITE pushes a streamed write
+  made and how many the module NACKed, so a host can measure the pacing cost.
+
+### Removed
+
+- `I2CMICROSD_FLOW_POLL_MS` and the unused `_flowPollMs` member. The self-paced
+  write no longer polls `rxFree`.
+
 ## [0.1.62] - 2026-12-13
 
 ### Fixed
