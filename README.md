@@ -18,6 +18,8 @@ ports with the same API and the same `microSDexp` instance name. The
 [Zephyr](https://github.com/syntax1269/I2C_microSD_Expansion_Zephyr) ports
 expose the same wire protocol.
 
+**Where to buy:** the assembled [I²C microSD Expansion Module](https://www.tindie.com/products/uniquediscoveries/i2c-microsd-expansion-module/) is available from Unique Discoveries on Tindie.
+
 ---
 
 ## Why use this module?
@@ -219,7 +221,10 @@ microSDexp.close();
 ```
 
 `write()` flow-paces automatically: if the module's buffers fill, it waits and
-retries instead of dropping bytes. `read()` returns `0` at end of file.
+retries instead of dropping bytes. `writePushes()` and `writeNacks()` report
+the streamed-write push count and NACK count since the most recent `begin()`;
+append-mode writes use APPEND and are not counted. Both counters reset in
+`begin()`. `read()` returns `0` at end of file.
 `close()` on an append handle is a no-op — the module commits and closes each
 append chunk as it arrives.
 
@@ -627,6 +632,7 @@ define has to reach `I2C_microSD_Expansion.cpp` and
 | `OneShotFiles` | `writeText` / `appendText` / `appendFile` — no manual close |
 | `BasicReadWrite` | 64 KB round trip with CRC32 verification |
 | `FileSizeCheck` | Query size and read exactly that many bytes |
+| `FilePosition` | `openReadWrite` / `seek` / `tell` / `position` / `fileSize64` and the storage-mode check |
 | `LongFileName` | Long filenames and nested directories |
 | `AbruptRecovery` | Recover after an interrupted write, plus a directory/FAT metadata check and power-cut matrix |
 | `NeoPixelBlit` | WS2812B strip via the bit-bang engine |
@@ -751,8 +757,10 @@ group. If you cannot afford to block, use the Arduino non-blocking API below.
 
 For applications that cannot block — timeout-driven loops, RTOS tasks, sensor
 sampling — the library offers submit/poll primitives. They never sleep: each
-`begin*()` submits one command, and `pollOp()` performs a single STATUS read.
-Only one async operation may be pending at a time.
+`begin*()` submits one command, and while the operation is pending each
+`pollOp()` call performs a single STATUS read. A finished token is latched, so
+later polls return its result without touching the bus. Only one async
+operation may be pending at a time.
 
 ```cpp
 I2CmicroSD microSDexp;
@@ -787,8 +795,9 @@ alias the same values.
 
 `MicroSDExpOp` is a token the library fills: declare it once, pass it by
 reference, and read `op.kind()` if you want to know which operation it names.
-The module's completion counter is one shot, so poll each token once per
-completion.
+A finished token is latched: polling it again returns the same `Ok` or `Failed`
+result and reads no further STATUS frame, so a later operation's frame cannot
+answer an earlier token. A failed STATUS read leaves the operation pending.
 
 `writeNow()` / `readNow()` return the bytes actually moved in this call — zero
 means "would block", not failure. Use `committedBytes()` to know when pushed
@@ -885,7 +894,7 @@ fields show as `n/a`.
 
 ## Documentation
 
-Full API documentation is published at https://i2c-microsd-expansion.readthedocs.io/ and can be built locally with [Sphinx](https://www.sphinx-doc.org/) from `docs/`.
+Full API documentation is published at https://i2c-microsd-expansion-arduino.readthedocs.io/ and can be built locally with [Sphinx](https://www.sphinx-doc.org/) from `docs/`.
 
 ---
 

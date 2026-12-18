@@ -85,12 +85,33 @@ File API
 
 .. cpp:function:: bool I2CmicroSD::openWrite(const char *path)
 .. cpp:function:: bool I2CmicroSD::openRead(const char *path)
+.. cpp:function:: bool I2CmicroSD::openReadWrite(const char *path)
 .. cpp:function:: bool I2CmicroSD::openAppend(const char *path)
 
-   Create/truncate, open for reading, or open for append. Append mode commits
-   each 64 B chunk as an independent APPEND operation on the module and needs
-   no close. A call that spans several chunks is not transactional: a failure
-   returns ``false`` with the earlier chunks already committed.
+   Create/truncate, open for reading, open read/write without truncating, or
+   open for append. ``openReadWrite`` resumes the module's preserved cursor
+   when the path matches the previous file (clamped to the file size) and needs
+   firmware with the ``SEEK`` capability bit. ``openRead`` and ``openReadWrite``
+   prime the read stream on the first ``read()``, so ``seek()`` may run right
+   after the open. Append mode commits each 64 B chunk as an independent APPEND
+   operation on the module and needs no close. A call that spans several chunks
+   is not transactional: a failure returns ``false`` with the earlier chunks
+   already committed.
+
+.. cpp:function:: bool I2CmicroSD::seek(uint64_t offset, uint8_t origin = MICROSDEXP_SEEK_ORIGIN_START)
+
+   Move the open file's cursor to ``offset`` bytes from the start. Only origin
+   ``0`` is defined; other origins fail with ``MICROSDEXP_INVALID`` before bus
+   traffic. A read handle may seek past EOF (the next ``read()`` returns 0
+   bytes); a write or read/write handle may seek at most to the file size.
+
+.. cpp:function:: bool I2CmicroSD::tell(uint64_t *cursor)
+.. cpp:function:: uint64_t I2CmicroSD::position()
+
+   ``tell`` reads the module's 64-bit cursor (``CMD_TELL``) and updates the
+   cache; ``position`` returns the cached value and refreshes it with ``TELL``
+   when the cache is invalid or older than 5 s. The cursor advances by bytes
+   written and by read prefetch, so ``TELL`` is authoritative after reads.
 
 .. cpp:function:: size_t I2CmicroSD::write(const uint8_t *buf, size_t len)
 .. cpp:function:: size_t I2CmicroSD::read(uint8_t *buf, size_t len)
@@ -151,7 +172,13 @@ Directories and queries
 
 .. cpp:function:: bool I2CmicroSD::exists(const char *path)
 .. cpp:function:: uint32_t I2CmicroSD::fileSize(const char *path)
+.. cpp:function:: bool I2CmicroSD::fileSize64(const char *path, uint64_t *out)
+.. cpp:function:: uint64_t I2CmicroSD::fileSize64(const char *path)
 .. cpp:function:: bool I2CmicroSD::isDirectory(const char *path)
+
+   ``fileSize64`` reads the 64-bit size through ``CMD_FILE_SIZE64`` (``0x3F``),
+   authoritative for files at or above 4 GiB; a missing file reports 0 with a
+   successful return. ``fileSize`` stays as the deprecated 32-bit query.
 
 .. cpp:function:: uint8_t I2CmicroSD::listDir(const char *path, DirEntry *out, uint8_t outCap)
 
@@ -254,7 +281,7 @@ Card and module information
    32 GiB and exFAT above 32 GiB, ``1`` forces FAT and ``2`` forces exFAT.
    Other values are rejected locally with ``MICROSDEXP_INVALID`` and no bus
    traffic. Mode ``2`` needs firmware with exFAT support (``CAPABILITIES``
-   bitmap B bit 24) and a card of at least 512 MiB.
+   bitmap B bit 8) and a card of at least 512 MiB.
 
 Expansion pins and bit-bang
 ---------------------------
@@ -433,10 +460,28 @@ caches the answer, so a sketch can adapt instead of failing.
 
 .. cpp:function:: bool I2CmicroSD::supports(uint32_t featureBit) const
 
-   ``true`` when the cached capability frame advertises that feature. Use the
-   ``MICROSDEXP_CAP_*`` bits for commands and the ``MICROSDEXP_CAPB_*`` bits
-   for algorithms and modes; reserved bits read 0 and must be ignored. Always
-   ``false`` before ``begin()`` or when the module did not answer.
+   Legacy mask helper: ``true`` when the cached capability frame advertises
+   that feature. Masks below ``1 << 16`` test bitmap A (``MICROSDEXP_CAP_*``);
+   masks at or above ``1 << 16`` test bitmap B shifted down by 16
+   (``MICROSDEXP_CAPB_*``; bitmap B bit N is ``1UL << (16 + N)``). It cannot
+   address bitmap A bits 16..31 because they collide with bitmap B bits 0..15.
+   Always ``false`` before ``begin()`` or when the module did not answer.
+
+.. cpp:function:: bool I2CmicroSD::supportsA(CapABit bit) const
+.. cpp:function:: bool I2CmicroSD::supportsB(CapBBit bit) const
+
+   Test one bit in one bitmap with its wire bit number. ``CapABit`` names
+   bitmap A bits 16..31 (``CARD_PRESENT``, ``FILE_CRC32_BEGIN``,
+   ``FILE_CRC32_RESULT``, ``COPY_PROGRESS``); ``CapBBit`` names bitmap B bits
+   (``PKT_CRC16``, ``FILE_CRC32``, ``BLOCK_MODE_PERSIST``,
+   ``BLOCK_ERASE_IOCTL``, ``UTF8_NAMES``, ``TWO_OPEN_FILES``, ``EXFAT``,
+   ``NEO_LOOP``). The scoped enumerations make a wrong pairing a compile
+   error: a ``CapBBit`` value cannot reach ``supports()`` or ``supportsA()``,
+   and a shifted ``MICROSDEXP_CAPB_*`` mask cannot reach ``supportsB()``.
+   Wire numbering applies here, so ``supportsB(CapBBit::EXFAT)`` tests bitmap B
+   bit 8 and ``supportsB(CapBBit::BLOCK_MODE_PERSIST)`` tests bit 4. Reserved
+   bits read 0 and must be ignored; always ``false`` before ``begin()`` or when
+   the module did not answer.
 
 .. cpp:function:: bool I2CmicroSD::pinName(uint8_t pin, char *buf, uint8_t buflen)
 
@@ -476,6 +521,8 @@ sleep.
    The token a ``begin*()`` call fills. Only the library writes it: a sketch
    declares one (outside ``loop()``), passes it by reference and reads
    :cpp:func:`MicroSDExpOp::kind`. It is not a handle to forge or retarget.
+   A finished token is latched: ``pollOp()`` stores the result on the token and
+   later polls return it without another STATUS read.
 
 .. cpp:function:: MicroSDExpOpKind MicroSDExpOp::kind() const
 
@@ -484,10 +531,14 @@ sleep.
    ``MICROSDEXP_OP_FORMAT``, ``MICROSDEXP_OP_QUERY`` or ``MICROSDEXP_OP_NONE``.
    Informational only; ``pollOp()`` acts on the token itself.
 
-.. cpp:function:: MicroSDExpOpStatus I2CmicroSD::pollOp(const MicroSDExpOp &op)
+.. cpp:function:: MicroSDExpOpStatus I2CmicroSD::pollOp(MicroSDExpOp &op)
 
-   One STATUS read for the operation the token names; it never sleeps. The
-   result type keeps the two categories apart:
+   Poll the operation the token names; it never sleeps. While the operation
+   runs, each call does one STATUS read. A finished token is latched: later
+   polls return the same result and read no further STATUS frame, so a later
+   operation's frame cannot answer an earlier token. A failed STATUS read
+   answers ``IoError`` and leaves the operation pending. The result type keeps
+   the two categories apart:
 
    * ``MicroSDExpOpStatus::Busy`` (-1) - still running, poll again later.
    * ``MicroSDExpOpStatus::IoError`` (-2) - the STATUS read failed (the module
@@ -503,9 +554,8 @@ sleep.
    and ``MICROSDEXP_ASYNC_FAILED`` alias these enumerators, so earlier sketches
    still compile.
 
-   The module's completion counter is one shot: poll each token once per
-   completion. A second poll of the same token reports ``Ok`` or ``Failed``
-   again; it does not repeat the operation.
+   A finished token keeps its ``Ok`` or ``Failed`` result across later calls.
+   Polling it again never repeats or restarts the operation.
 
    A read open is only ``Ok`` when its first ``READ`` prime reached the module.
    A NACKed prime sends ``CLOSE_FLUSH`` and reports ``IoError``, so a later
@@ -547,6 +597,22 @@ sleep.
 The non-blocking API is present in full builds and compiled out of
 ``I2CSDMODULE_MINIMAL`` to save flash; override with ``-DI2CMICROSD_NO_ASYNC=0``
 or ``=1``. The ``Tinyi2cStorage`` flavor does not have it.
+
+Write pacing counters
+---------------------
+
+.. cpp:function:: uint32_t I2CmicroSD::writePushes() const
+.. cpp:function:: uint32_t I2CmicroSD::writeNacks() const
+
+   Count the WRITE pushes made by streamed ``write()`` calls since the most
+   recent ``begin()``. One push carries one chunk (``I2CMICROSD_CHUNK_BYTES``),
+   so ``writePushes()`` counts chunks, not ``write()`` calls. Append-mode
+   writes use the legacy APPEND command and are not counted.
+   ``writeNacks()`` counts pushes the module NACKed; each one is retried, so
+   the byte count never changes and the pacing cost is visible here. Both
+   counters reset to ``0`` in ``begin()``, so a re-begin starts a new session;
+   the adaptive pacing wait is kept across a reconnect. The ``Tinyi2cStorage``
+   flavor does not pace its pushes and returns ``0`` for both.
 
 Build flavors
 -------------

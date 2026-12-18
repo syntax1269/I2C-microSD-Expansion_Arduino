@@ -5,6 +5,92 @@ is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.1.69] - 2026-12-18
+
+### Fixed
+
+- **`writePushes()` and `writeNacks()` reset in `begin()`.** A re-begin starts
+  a new session, so the counters no longer include pushes and NACKs from a
+  previous connection. `_pushAttempts` resets with them; the adaptive pacing
+  wait is kept across a reconnect.
+- **Write-pacing counters documented.** `docs/api.rst` now describes
+  `writePushes()` and `writeNacks()`, `README.md` mentions them next to
+  `write()`, and `keywords.txt` lists both methods.
+
+## [0.1.68] - 2026-12-17
+
+### Added
+
+- **Typed bitmap-B bits: `CapBBit` and `supportsB(CapBBit)`.** Bitmap B uses
+  wire bit numbers (`EXFAT` = bit 8, `BLOCK_MODE_PERSIST` = bit 4,
+  `NEO_LOOP` = bit 10). `supportsB()` now takes `CapBBit`, so a legacy shifted
+  `MICROSDEXP_CAPB_*` mask or a `CapABit` value fails to compile. The legacy
+  shifted masks remain for `supports()`, whose mapping is stated once in the
+  protocol reference next to the wire-numbered tables.
+- **`MICROSDEXP_CAPB_BLOCK_MODE_PERSIST` and
+  `MICROSDEXP_CAPB_BLOCK_ERASE_IOCTL`** legacy `supports()` masks.
+
+## [0.1.67] - 2026-12-17
+
+### Fixed
+
+- **A finished async token is latched.** `pollOp()` stores the completion result
+  on the `MicroSDExpOp` token and returns it on later polls without reading a
+  STATUS frame, so a later operation's frame cannot answer an earlier token. A
+  failed STATUS read still leaves the operation pending. `pollOp()` takes the
+  token by non-const reference because the library writes the latch.
+
+## [0.1.66] - 2026-12-17
+
+### Added
+
+- **Wrong-mode guard for file-tier calls.** When the cached CAPABILITIES frame
+  reports raw block mode (byte 21 != 0), every file, directory, query, format
+  and positioning call fails locally with `MICROSDEXP_WRONG_MODE` (11) before
+  any bus traffic: `openWrite()`, `openRead()`, `openReadWrite()`,
+  `openAppend()`, `exists()`, `isDirectory()`, `fileSize()`, `fileSize64()`,
+  `listDir()`, `format()`, `seek()`, `tell()`, `position()`, `mkdir()`,
+  `rmdir()`, `remove()`, the legacy query/append path and the async
+  `beginOpen*()` / `beginFormat()` / `beginQuery()` calls. There is no
+  raw-sector API in this port; a module without a capability frame keeps the
+  old behaviour.
+- **`examples/FilePosition`** teaching example: `openReadWrite()`,
+  `seek()`, `tell()`, `position()`, `fileSize64()` and the storage-mode check.
+
+## [0.1.65] - 2026-12-17
+
+### Added
+
+- **File positioning: `seek()`, `tell()`, `position()` and `openReadWrite()`.**
+  `seek(offset, origin)` moves the open file's cursor to a 64-bit byte offset
+  from the start (`MICROSDEXP_SEEK_ORIGIN_START`, the only origin; anything
+  else is rejected with `MICROSDEXP_INVALID` before bus traffic). A read
+  handle may seek past EOF (the next `read()` returns 0 bytes); a write or
+  read/write handle may seek at most to the file size. Append handles, active
+  read streams and closed handles are refused. `tell(uint64_t*)` reads the
+  module's authoritative 64-bit cursor; `position()` returns the cached cursor
+  and refreshes it with `TELL` when the cache is invalid or older than 5 s.
+  `openReadWrite(path)` opens `CMD_OPEN_RDWR` (`0x3E`) without truncating and
+  resumes the module's preserved cursor when the path matches the previous
+  file (clamped to the file size); a missing file is created and a different
+  path starts at offset 0. Requires firmware with capability A bits 2
+  (`SEEK`) and 3 (`TELL`), such as v19.12+; when the cached capability frame
+  lacks them the calls fail with `MICROSDEXP_UNSUPPORTED`.
+- **`fileSize64(path)` and `fileSize64(path, uint64_t*)`.** 64-bit file size
+  through `CMD_FILE_SIZE64` (`0x3F`): path plus STOP enqueues the query, then
+  8 bytes little-endian are read. Authoritative for files at or above 4 GiB; a
+  missing file reports 0 with a successful return. `fileSize()` stays as the
+  deprecated 32-bit query.
+
+### Changed
+
+- **`openRead()` primes the read stream lazily.** Opening no longer sends
+  `READ`; the first `read()` (or `readNow()` in the non-blocking API) primes
+  it, so `openRead()` -> `seek()` -> `read()` works. A failed prime closes the
+  module's file and reports `MICROSDEXP_NO_FILE`, as before. `write()` on a
+  read-only handle stays refused. The same lazy priming applies to
+  `openReadWrite()`.
+
 ## [0.1.64] - 2026-12-15
 
 ### Added
