@@ -70,7 +70,7 @@ struct Capabilities {
   uint8_t  expansionPinCount, cardDetectPresent, maxOpenFiles;
   uint8_t  currentStorageMode;  // 0 = file mode, 1 = raw block mode
   uint8_t  maxFileName;         // per-component limit for VFS statvfs.f_namemax
-  uint8_t  pinNameScheme;       // byte 23: 0 = PB2/PB3 names, 1 = PA6/PA7 names
+  uint8_t  pinNameScheme;       // byte 23: name scheme (always 1, PA6/PA7 names)
   uint8_t  pinValidModes[6];    // bytes 24..29: valid-mode mask per wire slot
 };
 
@@ -263,8 +263,10 @@ class I2CmicroSD {
   bool supportsB(CapBBit bit) const;         // bitmap B 0..15 (wire numbering)
   // Board pin name and valid-mode mask, resolved from CAPABILITIES bytes 23..29.
   // pinName() writes "PA5"-style text and needs a buffer of at least 4 bytes.
-  // When the frame leaves bytes 23..29 zero, the pin-count fallback applies;
-  // without a capability frame the baseline allows modes 0..4 on every ID.
+  // When the frame leaves bytes 23..29 zero, the pin-count fallback applies:
+  // count 6 uses the six-pin table and any other count reports every pin
+  // absent. Without a capability frame, scheme 1 and mask 0x1F on every slot
+  // allow modes 0..4 locally.
   // pinModeMask() returns 0 for absent/unknown pins.
   bool pinName(uint8_t pin, char *buf, uint8_t buflen);
   uint8_t pinModeMask(uint8_t pin) const;
@@ -445,7 +447,7 @@ class I2CmicroSD {
   uint32_t moduleClockHz();                           // measured CPU Hz, 0 on error (0x1B)
   // Current mode of the six expansion pins (CMD_PIN_MODE_READ, 0x1E).
   // Response order is wire slots 0..5 (PA5, ID 2, ID 3, PA0, PA1, PA4);
-  // use pinName() for the board labels (PB2/PB3 or PA6/PA7). Each byte is
+  // use pinName() for the board labels (PA6/PA7). Each byte is
   // 0..4 (see MICROSDEXP_PIN_MODE_*) or 0xFF = pin absent on this board.
   // readPinMode() maps the logical pin ID (MICROSDEXP_PIN_*) to its slot;
   // unknown pins return false and *mode = MICROSDEXP_PIN_MODE_INVALID.
@@ -554,7 +556,9 @@ class I2CmicroSD {
   // ---- Non-blocking API (never sleeps; call from loop) --------------------
   // Each begin*() submits one command and returns immediately; pollOp() reads
   // STATUS while busy and returns the latched result once it completes. Only
-  // one async operation may be pending at a time.
+  // one async operation may be pending at a time. While an async operation is
+  // pending, synchronous queries and listDir() are refused locally with
+  // MICROSDEXP_INVALID and send no bus traffic.
   bool beginOpenWrite(const char *path, MicroSDExpOp &op);
   bool beginOpenRead(const char *path, MicroSDExpOp &op);
   bool beginClose(MicroSDExpOp &op);
