@@ -15,8 +15,10 @@ and [Qwiic Python](https://github.com/syntax1269/I2C_microSD_Expansion_Qwiic_Py)
 ports with the same API and the same `microSDexp` instance name. The
 [MicroPython](https://github.com/syntax1269/I2C_microSD_Expansion_MicroPython),
 [ESP-IDF](https://github.com/syntax1269/I2C_microSD_Expansion_ESP-IDF) and
-[Zephyr](https://github.com/syntax1269/I2C_microSD_Expansion_Zephyr) ports
+[Zephyr](https://github.com/syntax1269/I2C_microSD_Expansion_Zephyr) and
+[ESPHome](https://github.com/syntax1269/I2C-microSD-Expansion_ESPHome) ports
 expose the same wire protocol.
+Source and issue tracker: [I2C-microSD-Expansion_Arduino](https://github.com/syntax1269/I2C-microSD-Expansion_Arduino).
 
 **Where to buy:** the assembled [I²C microSD Expansion Module](https://www.tindie.com/products/uniquediscoveries/i2c-microsd-expansion-module/) is available from Unique Discoveries on Tindie.
 
@@ -37,11 +39,18 @@ expose the same wire protocol.
 One file is open per module at a time, by design. `close()` and `sync()` are a
 **committed-data barrier**: they return after the module reports the bytes
 written to the card (and, for `close()`, the file closed), so a clean restart
-sees them. They are **not** a power-failure transaction guarantee. The SD card
-may still be finishing internal flash work, and a cut during a directory or FAT
-metadata update can damage the filesystem and may require filesystem repair or
-a reformat. Use the staged, checksummed pattern
-in `ConfigSaveLoad` for settings that must survive an unclean cut.
+sees them. `sync()` waits without closing; with a writable streaming handle and
+zero bytes written in the session, it returns `true` without polling and keeps a
+latched error, and while an async operation is pending it refuses locally with
+`MICROSDEXP_INVALID`. In revision 2, `exists()`, `isDirectory()`, `fileSize()`
+and `fileSize64()` refuse locally with `MICROSDEXP_INVALID` and no bus traffic
+while a writable streaming handle is open so they cannot replace the commit
+counter in `STATUS.result`; read-only and append handles may query, and queries
+leave the cursor and read stream intact. They are **not** a power-failure
+transaction guarantee. The SD card may still be finishing internal flash work,
+and a cut during a directory or FAT metadata update can damage the filesystem
+and may require filesystem repair or a reformat. Use the staged, checksummed
+pattern in `ConfigSaveLoad` for settings that must survive an unclean cut.
 
 State is **per instance** by default: each `I2CmicroSD` object owns its own
 active-file handle and fixed I/O buffer, so one object per module keeps several
@@ -915,6 +924,12 @@ This port has no raw-sector API. When the cached capability frame reports raw bl
 
 Full API documentation is published at https://i2c-microsd-expansion-arduino.readthedocs.io/ and can be built locally with [Sphinx](https://www.sphinx-doc.org/) from `docs/`. The documented contract, build-only CI coverage and pending bench checks for `close()`, `sync()`, append chunking, two-instance state, shared-bus clock ownership and non-reentrancy are listed in [docs/verification.md](docs/verification.md).
 
+Host-side file API tests (27 cases, including all 22 shared conformance
+scenarios) and Tiny sync/query tests compile off-target with a C++17 compiler
+and scripted `Arduino.h`/`Wire.h` stubs; see
+[tests/host/README.md](tests/host/README.md) for the two commands and expected
+output.
+
 ---
 
 ## Ownership
@@ -924,3 +939,8 @@ This port is owned and maintained solely by [syntax1269](https://github.com/synt
 ## License
 
 MIT. See [LICENSE](LICENSE). Not affiliated with the SD Association.
+
+
+## Ownership and concurrency
+
+Multiple modules at different addresses on one bus are supported with separate `I2CmicroSD` instances. One active host controller owns each module/address; one active file session and one async operation are allowed per module. The library supplies no shared-bus lock across instances: serialize bus access across tasks/threads, never call from an ISR, and do not make concurrent or reentrant calls on the same instance. See the [central contract](https://github.com/syntax1269/I2C-microSD-Expansion/blob/main/docs/concurrency-and-ownership.md) for the per-port matrix.
